@@ -51,7 +51,10 @@ import {
   loadPhotosToCache, 
   saveToArchive, 
   cleanUpArchive, 
-  migrateLocalStorageToIndexedDB 
+  migrateLocalStorageToIndexedDB,
+  saveRecordsCache,
+  loadRecordsCache,
+  clearRecordsCache
 } from './photoStorage';
 
 function parseMonthAndYear(dateStr: string) {
@@ -205,13 +208,12 @@ function stripPhotosFromRecordList(list: any[]): any[] {
   return list.map(stripPhotosFromRecord);
 }
 
-// Helper to safely write to localStorage, catching QuotaExceededError and triggering an event
+// Helper to safely write to localStorage, catching QuotaExceededError and freeing legacy keys before triggering warning
 export function safeLocalStorageSetItem(key: string, value: string): boolean {
   try {
     localStorage.setItem(key, value);
     return true;
   } catch (e: any) {
-    console.error(`Gagal menyimpan ke localStorage [Key: ${key}]:`, e);
     const isQuotaExceeded = 
       e.name === 'QuotaExceededError' ||
       e.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
@@ -223,9 +225,20 @@ export function safeLocalStorageSetItem(key: string, value: string): boolean {
         e.message.toLowerCase().includes('full') ||
         e.message.toLowerCase().includes('limit')
       ));
-    
+
     if (isQuotaExceeded) {
-      window.dispatchEvent(new CustomEvent('slrt_storage_full', { detail: { key } }));
+      // Coba bebaskan kunci berat warisan (slrt_records & arsip foto lama) yang kini sudah pindah ke IndexedDB
+      try {
+        localStorage.removeItem('slrt_records');
+        localStorage.removeItem('slrt_local_photos_archive');
+        localStorage.setItem(key, value);
+        return true;
+      } catch (retryErr) {
+        console.error(`Gagal menyimpan ke localStorage [Key: ${key}] setelah pembersihan:`, retryErr);
+        window.dispatchEvent(new CustomEvent('slrt_storage_full', { detail: { key } }));
+      }
+    } else {
+      console.error(`Gagal menyimpan ke localStorage [Key: ${key}]:`, e);
     }
     return false;
   }
@@ -797,6 +810,9 @@ export default function App() {
     return mergeRecordsWithOverrides(loaded.map(normalizeRecord));
   });
 
+  // Flag to prevent initial empty/demo state from overwriting IndexedDB cache before loadRecordsCache completes
+  const recordsCacheReadyRef = useRef(false);
+
   // State to track if browser storage quota is exceeded
   const [isStorageExceeded, setIsStorageExceeded] = useState(false);
 
@@ -1034,9 +1050,10 @@ export default function App() {
     setCloudLoading(true);
     try {
       // Clear local states and storage overrides
-      localStorage.removeItem('slrt_records');
+      await clearRecordsCache();
       localStorage.removeItem('slrt_record_overrides');
       localStorage.removeItem('slrt_deleted_record_ids');
+      setIsStorageExceeded(false);
       
       // Reset states
       setSelectedRecordId(null);
@@ -1055,8 +1072,9 @@ export default function App() {
                    rec.statusKunjungan !== 'DELETED';
           }).map(normalizeRecord);
           
+          recordsCacheReadyRef.current = true;
           setRecords(normalized);
-          safeLocalStorageSetItem('slrt_records', JSON.stringify(stripPhotosFromRecordList(normalized)));
+          saveRecordsCache(stripPhotosFromRecordList(normalized));
         }
         
         if (json.facilitators && Array.isArray(json.facilitators)) {
@@ -1147,15 +1165,16 @@ export default function App() {
           // Otherwise, we use and trust the synced cloud dataset as the absolute source of truth to avoid resurrecting deleted entities.
           let recordsToMerge = [...normalized];
           if (recordsToMerge.length === 0) {
-            const locallyRecorded = localStorage.getItem('slrt_records');
-            if (!locallyRecorded || locallyRecorded === '[]') {
+            const cachedList = await loadRecordsCache();
+            if (!cachedList || cachedList.length === 0) {
               recordsToMerge = [...INITIAL_RECORDS];
             }
           }
 
           const merged = mergeRecordsWithOverrides(recordsToMerge);
+          recordsCacheReadyRef.current = true;
           setRecords(merged);
-          safeLocalStorageSetItem('slrt_records', JSON.stringify(stripPhotosFromRecordList(merged)));
+          saveRecordsCache(stripPhotosFromRecordList(merged));
         }
         if (json.facilitators && Array.isArray(json.facilitators)) {
           let facsToProcess = [...json.facilitators];
@@ -1208,7 +1227,7 @@ export default function App() {
   // Synchronize on startup
   useEffect(() => {
     async function initializeOfflineCache() {
-      // 1. Run backward-compatible migration from LocalStorage to IndexedDB
+      // 1. Run backward-compatible migration from LocalStorage to IndexedDB (including slrt_records)
       await migrateLocalStorageToIndexedDB();
       
       // 1b. Run periodic cleanup on IndexedDB to prune photo assets older than 45 days
@@ -1217,8 +1236,27 @@ export default function App() {
       // 2. Load all high-res photos from IndexedDB into synchronous in-memory cache
       await loadPhotosToCache();
       
-      // 3. Immediately normalize and refresh local records to reflect restored photographs
-      setRecords(prev => prev.map(normalizeRecord));
+      // 3. Load cached records from IndexedDB (supports >5MB datasets without QuotaExceededError)
+      const cachedRecords = await loadRecordsCache();
+      if (cachedRecords && cachedRecords.length > 0) {
+        let deletedIds: string[] = [];
+        try {
+          deletedIds = JSON.parse(localStorage.getItem('slrt_deleted_record_ids') || '[]');
+        } catch (e) {}
+        const filteredCached = cachedRecords.filter((rec: any) =>
+          !deletedIds.includes(rec.id) &&
+          !rec.isDeleted &&
+          rec.isDeleted !== 'true' &&
+          rec.statusKunjungan !== 'Dihapus' &&
+          rec.statusKunjungan !== 'DELETED'
+        );
+        const restored = mergeRecordsWithOverrides(filteredCached.map(normalizeRecord));
+        recordsCacheReadyRef.current = true;
+        setRecords(restored);
+      } else {
+        recordsCacheReadyRef.current = true;
+        setRecords(prev => prev.map(normalizeRecord));
+      }
       
       // 4. Trigger cloud synchronization as normal
       refreshFromCloud(false, true);
@@ -1478,9 +1516,10 @@ export default function App() {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<string | null>(null);
   const [showDeleteFacilitatorConfirm, setShowDeleteFacilitatorConfirm] = useState<string | null>(null);
 
-  // Auto-save changes to localStorage (strip photos to keep size ultra micro and prevent QuotaExceededError)
+  // Auto-save changes to IndexedDB (bebas batas 5MB LocalStorage sehingga 3.500+ data tidak memicu QuotaExceededError)
   useEffect(() => {
-    safeLocalStorageSetItem('slrt_records', JSON.stringify(stripPhotosFromRecordList(records)));
+    if (!recordsCacheReadyRef.current) return;
+    saveRecordsCache(stripPhotosFromRecordList(records));
   }, [records]);
 
   useEffect(() => {
@@ -1593,15 +1632,16 @@ export default function App() {
 
           let recordsToMerge = [...normalized];
           if (recordsToMerge.length === 0) {
-            const locallyRecorded = localStorage.getItem('slrt_records');
-            if (!locallyRecorded || locallyRecorded === '[]') {
+            const cachedList = await loadRecordsCache();
+            if (!cachedList || cachedList.length === 0) {
               recordsToMerge = [...INITIAL_RECORDS];
             }
           }
 
           const merged = mergeRecordsWithOverrides(recordsToMerge);
+          recordsCacheReadyRef.current = true;
           setRecords(merged);
-          safeLocalStorageSetItem('slrt_records', JSON.stringify(stripPhotosFromRecordList(merged)));
+          saveRecordsCache(stripPhotosFromRecordList(merged));
         }
         const now = new Date();
         setLastCloudSync(now.toLocaleTimeString('id-ID'));
@@ -3656,16 +3696,17 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     if (window.confirm("Apakah Anda yakin ingin mengatur ulang data kembali ke data contoh bawaan?")) {
       localStorage.removeItem('slrt_deleted_record_ids');
       localStorage.removeItem('slrt_record_overrides');
+      localStorage.removeItem('slrt_records');
       setRecords(INITIAL_RECORDS);
       setSelectedRecordId(null);
-      safeLocalStorageSetItem('slrt_records', JSON.stringify(INITIAL_RECORDS));
+      saveRecordsCache(INITIAL_RECORDS);
     }
   };
 
   // Clear Database completely
   const handleClearDatabase = () => {
     if (window.confirm("Apakah Anda yakin ingin MENGOSONGKAN seluruh database? Tindakan ini tidak dapat dibatalkan dan akan menghapus semua data rujukan serta akun petugas lapangan lokal.")) {
-      localStorage.removeItem('slrt_records');
+      clearRecordsCache();
       localStorage.removeItem('slrt_deleted_record_ids');
       localStorage.removeItem('slrt_record_overrides');
       localStorage.removeItem('slrt_facilitators');

@@ -15,7 +15,8 @@ export interface ArchivePhotoData {
 
 const DB_NAME = 'slrt_photos_db';
 const STORE_NAME = 'photos';
-const DB_VERSION = 1;
+const CACHE_STORE_NAME = 'app_cache';
+const DB_VERSION = 2;
 
 // Penyimpanan cache dalam memori untuk operasi sinkron yang sangat cepat (seperti pengubahan item list grid)
 export const photosArchiveCache: Record<string, ArchivePhotoData> = {};
@@ -23,6 +24,7 @@ export const photosArchiveCache: Record<string, ArchivePhotoData> = {};
 let dbInstancePromise: Promise<IDBDatabase> | null = null;
 let pendingWrites: Record<string, ArchivePhotoData> = {};
 let flushTimeoutId: ReturnType<typeof setTimeout> | null = null;
+let recordsSaveTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
 /**
  * Membuka koneksi ke IndexedDB secara mandiri (singleton) dengan toleransi kegagalan.
@@ -42,6 +44,9 @@ export function openPhotosDB(): Promise<IDBDatabase> {
       const db = (event.target as IDBOpenDBRequest).result;
       if (!db.objectStoreNames.contains(STORE_NAME)) {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(CACHE_STORE_NAME)) {
+        db.createObjectStore(CACHE_STORE_NAME, { keyPath: 'key' });
       }
     };
     
@@ -267,9 +272,118 @@ export async function migrateLocalStorageToIndexedDB(): Promise<void> {
         }
       }
       localStorage.removeItem('slrt_local_photos_archive');
-      console.log("[Sukses] Migrasi selesai! LocalStorage lama dibebaskan.");
+      console.log("[Sukses] Migrasi arsip foto selesai! LocalStorage lama dibebaskan.");
+    }
+
+    const oldRecordsStr = localStorage.getItem('slrt_records');
+    if (oldRecordsStr) {
+      try {
+        const parsed = JSON.parse(oldRecordsStr);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          await saveRecordsCacheImmediate(parsed);
+        }
+      } catch (parseErr) {
+        console.warn("Gagal mem-parse slrt_records lama saat migrasi:", parseErr);
+      }
+      localStorage.removeItem('slrt_records');
+      console.log("[Sukses] Migrasi slrt_records ke IndexedDB selesai! Kuota LocalStorage 5MB dibebaskan.");
     }
   } catch (err) {
     console.warn("Gagal melakukan migrasi dari LocalStorage ke IndexedDB:", err);
+  }
+}
+
+async function saveRecordsCacheImmediate(records: any[]): Promise<void> {
+  try {
+    const db = await openPhotosDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CACHE_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(CACHE_STORE_NAME);
+      store.put({
+        key: 'slrt_records',
+        data: records,
+        updatedAt: Date.now()
+      });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    try {
+      localStorage.removeItem('slrt_records');
+    } catch (e) {}
+  } catch (err) {
+    console.warn("Gagal menyimpan cache records ke IndexedDB:", err);
+  }
+}
+
+/**
+ * Menyimpan daftar records ke IndexedDB secara debounced (bebas batas 5MB LocalStorage).
+ */
+export function saveRecordsCache(records: any[]): void {
+  if (recordsSaveTimeoutId) {
+    clearTimeout(recordsSaveTimeoutId);
+  }
+  recordsSaveTimeoutId = setTimeout(() => {
+    recordsSaveTimeoutId = null;
+    saveRecordsCacheImmediate(records);
+  }, 250);
+}
+
+/**
+ * Mengambil daftar records dari IndexedDB (dengan fallback ke legacy localStorage jika ada).
+ */
+export async function loadRecordsCache(): Promise<any[] | null> {
+  try {
+    const db = await openPhotosDB();
+    const cached = await new Promise<any[] | null>((resolve, reject) => {
+      const tx = db.transaction(CACHE_STORE_NAME, 'readonly');
+      const store = tx.objectStore(CACHE_STORE_NAME);
+      const req = store.get('slrt_records');
+      req.onsuccess = () => {
+        const val = req.result;
+        if (val && Array.isArray(val.data)) {
+          resolve(val.data);
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => reject(req.error);
+    });
+    if (cached && cached.length > 0) {
+      return cached;
+    }
+  } catch (err) {
+    console.warn("Gagal membaca cache records dari IndexedDB:", err);
+  }
+
+  try {
+    const legacy = localStorage.getItem('slrt_records');
+    if (legacy) {
+      const parsed = JSON.parse(legacy);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed;
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+
+/**
+ * Menghapus cache records dari IndexedDB dan LocalStorage.
+ */
+export async function clearRecordsCache(): Promise<void> {
+  try {
+    localStorage.removeItem('slrt_records');
+  } catch (e) {}
+  try {
+    const db = await openPhotosDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(CACHE_STORE_NAME, 'readwrite');
+      const store = tx.objectStore(CACHE_STORE_NAME);
+      store.delete('slrt_records');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.warn("Gagal membersihkan cache records di IndexedDB:", err);
   }
 }
