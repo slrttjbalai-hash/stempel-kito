@@ -849,8 +849,12 @@ export default function App() {
     regionKecamatan?: string;
     regionKelurahan?: string;
   } | null>(() => {
-    const saved = localStorage.getItem('slrt_session');
-    return saved ? JSON.parse(saved) : null;
+    try {
+      const saved = localStorage.getItem('slrt_session');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
   });
 
   // Registered Field Facilitators state
