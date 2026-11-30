@@ -769,6 +769,11 @@ export default function App() {
   // State for database records
   const [records, setRecords] = useState<SLRTRecord[]>(() => {
     const saved = localStorage.getItem('slrt_records');
+    // Skip synchronous JSON.parse + 3500x normalize on mount if legacy localStorage blob is large;
+    // initializeOfflineCache() will migrate and load it asynchronously right after initial paint.
+    if (saved && saved.length > 200000) {
+      return [];
+    }
     let loaded: SLRTRecord[] = INITIAL_RECORDS;
     if (saved) {
       try {
@@ -811,6 +816,8 @@ export default function App() {
 
   // Flag to prevent initial empty/demo state from overwriting IndexedDB cache before loadRecordsCache completes
   const recordsCacheReadyRef = useRef(false);
+  const [photosCacheVersion, setPhotosCacheVersion] = useState(0);
+  const [visibleListLimit, setVisibleListLimit] = useState(50);
 
   // State to track if browser storage quota is exceeded
   const [isStorageExceeded, setIsStorageExceeded] = useState(false);
@@ -1226,6 +1233,7 @@ export default function App() {
   // Synchronize on startup
   useEffect(() => {
     let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
+    let syncTimer: ReturnType<typeof setTimeout> | null = null;
     async function initializeOfflineCache() {
       // 1. Run backward-compatible migration from LocalStorage to IndexedDB (including slrt_records)
       await migrateLocalStorageToIndexedDB();
@@ -1249,12 +1257,12 @@ export default function App() {
         setRecords(restored);
       } else {
         recordsCacheReadyRef.current = true;
-        setRecords(prev => prev.map(normalizeRecord));
+        setRecords(prev => (prev.length > 0 ? prev.map(normalizeRecord) : INITIAL_RECORDS.map(normalizeRecord)));
       }
 
-      // 3. Load photo cache in background without blocking initial UI
+      // 3. Load photo cache in background without re-normalizing all 3500+ records
       loadPhotosToCache().then(() => {
-        setRecords(prev => prev.map(normalizeRecord));
+        setPhotosCacheVersion(v => v + 1);
       }).catch(() => {});
 
       // 4. Defer periodic archive cleanup by 5s so startup never stalls
@@ -1262,13 +1270,16 @@ export default function App() {
         cleanUpArchive(45).catch(() => {});
       }, 5000);
 
-      // 5. Trigger cloud synchronization as normal
-      refreshFromCloud(false, true);
+      // 5. Defer background cloud sync slightly so browser finishes initial page load instantly
+      syncTimer = setTimeout(() => {
+        refreshFromCloud(false, true);
+      }, 600);
     }
     
     initializeOfflineCache();
     return () => {
       if (cleanupTimer) clearTimeout(cleanupTimer);
+      if (syncTimer) clearTimeout(syncTimer);
     };
   }, []);
 
@@ -3090,10 +3101,45 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     filterVerifEndDate
   ]);
 
-  // Selected Object
+  // Reset sidebar pagination window whenever filters change
+  useEffect(() => {
+    setVisibleListLimit(50);
+  }, [
+    searchQuery,
+    filterKecamatan,
+    filterKelurahan,
+    filterStatus,
+    filterKunjungan,
+    selectedFacilitatorFilter,
+    selectedPendataFilter,
+    filterStartMonth,
+    filterStartYear,
+    filterEndMonth,
+    filterEndYear,
+    filterVerifStartDate,
+    filterVerifEndDate
+  ]);
+
+  // Selected Object (attach cached photos on demand without re-normalizing entire list)
   const selectedRecord = useMemo(() => {
-    return records.find(rec => rec.id === selectedRecordId) || null;
-  }, [records, selectedRecordId]);
+    const rec = records.find(r => r.id === selectedRecordId) || null;
+    if (!rec) return null;
+    const cached = photosArchiveCache[rec.id];
+    if (!cached) return rec;
+    if (
+      (!rec.fotoKkKtp && cached.fotoKkKtp) ||
+      (!rec.fotoDepanRumah && cached.fotoDepanRumah) ||
+      (!rec.dokumentasiBukti && cached.dokumentasiBukti)
+    ) {
+      return {
+        ...rec,
+        fotoKkKtp: rec.fotoKkKtp || cached.fotoKkKtp || '',
+        fotoDepanRumah: rec.fotoDepanRumah || cached.fotoDepanRumah || '',
+        dokumentasiBukti: rec.dokumentasiBukti || cached.dokumentasiBukti || ''
+      };
+    }
+    return rec;
+  }, [records, selectedRecordId, photosCacheVersion]);
 
   // On-demand photo loader: fetches single-record photos from Google Sheets when a visited record is clicked
   useEffect(() => {
@@ -6323,23 +6369,16 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                 {cloudLoading ? (
                   <SidebarListSkeleton />
                 ) : (
-                  <motion.div
-                    key={`${searchQuery}_${filterKecamatan}_${filterKelurahan}_${filterStatus}_${filterKunjungan}_${filterVerifStartDate}_${filterVerifEndDate}_${filteredRecords.length}`}
-                    initial={{ opacity: 0, y: 10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.25, ease: "easeOut" }}
-                    className="divide-y divide-slate-100"
-                  >
+                  <div className="divide-y divide-slate-100">
                     {filteredRecords.length === 0 ? (
                       <div className="p-8 text-center text-slate-400 text-xs">
                         Tidak ada kunjungan cocok filter
                       </div>
                     ) : (
-                    filteredRecords.map((rec) => {
+                    <>
+                    {filteredRecords.slice(0, visibleListLimit).map((rec) => {
                       const isSelected = selectedRecordId === rec.id;
                       const statusVal = rec.status || 'Miskin';
-                      const isSangatMiskin = statusVal.toLowerCase().includes('sangat');
-                      const isRentan = statusVal.toLowerCase().includes('rentan');
                       return (
                         <div
                           key={rec.id}
@@ -6408,9 +6447,21 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                           </div>
                         </div>
                       );
-                    })
+                    })}
+                    {filteredRecords.length > visibleListLimit && (
+                      <div className="p-3 bg-slate-50 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setVisibleListLimit(prev => prev + 50)}
+                          className="w-full py-2 px-3 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-[11px] font-bold transition-colors cursor-pointer"
+                        >
+                          Tampilkan 50 Data Berikutnya (Tersisa {filteredRecords.length - visibleListLimit})
+                        </button>
+                      </div>
+                    )}
+                    </>
                   )}
-                  </motion.div>
+                  </div>
                 )}
               </div>
 
@@ -6705,8 +6756,13 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
 
                 <div className="relative">
                   <div className="max-h-56 overflow-y-auto font-mono text-[9px] bg-slate-950 p-4 rounded-xl text-indigo-200/90 border border-slate-850 select-all overflow-x-auto whitespace-pre leading-relaxed tracking-tight">
-                    {generateMarkdownTable(filteredRecords)}
+                    {generateMarkdownTable(filteredRecords.slice(0, 50))}
                   </div>
+                  {filteredRecords.length > 50 && (
+                    <p className="text-[10px] text-slate-400 mt-1.5 italic">
+                      Pratinjau menampilkan 50 dari {filteredRecords.length} baris agar halaman tetap ringan. Klik tombol &ldquo;Salin Tabel&rdquo; untuk menyalin seluruh {filteredRecords.length} data.
+                    </p>
+                  )}
                 </div>
               </div>
 
