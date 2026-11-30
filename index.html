@@ -25,9 +25,15 @@
         }
         window.addEventListener('error', function (e) {
           if (document.getElementById('stempel-boot-splash')) {
-            showBootMsg('Gagal memuat skrip aplikasi: ' + (e.message || 'Cek koneksi internet ke server.'), true);
+            var target = e.target;
+            if (target && (target.tagName === 'SCRIPT' || target.tagName === 'LINK')) {
+              var url = target.src || target.href || '';
+              showBootMsg('Gagal mengunduh file dari server (' + url.split('/').pop() + '). Kemungkinan koneksi ke vercel.app terputus/dibatasi ISP.', true);
+            } else {
+              showBootMsg('Gagal memuat skrip aplikasi: ' + (e.message || 'Cek koneksi internet ke server.'), true);
+            }
           }
-        });
+        }, true);
         window.addEventListener('unhandledrejection', function (e) {
           if (document.getElementById('stempel-boot-splash')) {
             var reason = e.reason && (e.reason.message || String(e.reason));
@@ -36,7 +42,9 @@
         });
         setTimeout(function () {
           if (document.getElementById('stempel-boot-splash')) {
-            showBootMsg('Masih mengunduh file aplikasi dari server (koneksi ke vercel.app sedang lambat/padat). Mohon tunggu sebentar atau muat ulang...', true);
+            var scripts = document.querySelectorAll('script[src]');
+            var file = scripts.length ? scripts[0].getAttribute('src').split('/').pop() : 'index.js';
+            showBootMsg('Unduhan file ' + file + ' dari server vercel.app masih tertahan (>6 detik). Ini biasanya karena rute jaringan/ISP ke domain vercel.app sedang lambat atau terhambat. Coba ganti jaringan/hotspot HP atau muat ulang.', true);
           }
         }, 6000);
       })();
