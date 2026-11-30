@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'react';
 import { 
   Plus, 
   Trash2, 
@@ -38,14 +38,13 @@ import {
 import { motion } from 'motion/react';
 
 import { SLRTRecord, TANJUNGBALAI_LOCATIONS, INITIAL_RECORDS, FacilitatorUser, INITIAL_FACILITATORS, getSafeBase64Url, KRITERIA_SOSIAL_EKONOMI, KRITERIA_KELAYAKAN_HUNI, KRITERIA_BANTUAN_SOSIAL, KELURAHAN_COORDS } from './types';
-import { jsPDF } from 'jspdf';
 import BentoRecordDetails from './components/BentoRecordDetails';
-import SmartParserTab from './components/SmartParserTab';
-import HelpTab from './components/HelpTab';
-import DashboardSummary from './components/DashboardSummary';
 import NikValidationOverlay from './components/NikValidationOverlay';
 import { SidebarListSkeleton, BentoDetailsSkeleton } from './components/SkeletonLoader';
-import * as XLSX from 'xlsx';
+
+const SmartParserTab = lazy(() => import('./components/SmartParserTab'));
+const HelpTab = lazy(() => import('./components/HelpTab'));
+const DashboardSummary = lazy(() => import('./components/DashboardSummary'));
 import { 
   photosArchiveCache, 
   loadPhotosToCache, 
@@ -1226,17 +1225,12 @@ export default function App() {
 
   // Synchronize on startup
   useEffect(() => {
+    let cleanupTimer: ReturnType<typeof setTimeout> | null = null;
     async function initializeOfflineCache() {
       // 1. Run backward-compatible migration from LocalStorage to IndexedDB (including slrt_records)
       await migrateLocalStorageToIndexedDB();
-      
-      // 1b. Run periodic cleanup on IndexedDB to prune photo assets older than 45 days
-      await cleanUpArchive(45);
-      
-      // 2. Load all high-res photos from IndexedDB into synchronous in-memory cache
-      await loadPhotosToCache();
-      
-      // 3. Load cached records from IndexedDB (supports >5MB datasets without QuotaExceededError)
+
+      // 2. Load cached records FIRST so UI renders immediately without waiting for photo cache/cleanup
       const cachedRecords = await loadRecordsCache();
       if (cachedRecords && cachedRecords.length > 0) {
         let deletedIds: string[] = [];
@@ -1257,12 +1251,25 @@ export default function App() {
         recordsCacheReadyRef.current = true;
         setRecords(prev => prev.map(normalizeRecord));
       }
-      
-      // 4. Trigger cloud synchronization as normal
+
+      // 3. Load photo cache in background without blocking initial UI
+      loadPhotosToCache().then(() => {
+        setRecords(prev => prev.map(normalizeRecord));
+      }).catch(() => {});
+
+      // 4. Defer periodic archive cleanup by 5s so startup never stalls
+      cleanupTimer = setTimeout(() => {
+        cleanUpArchive(45).catch(() => {});
+      }, 5000);
+
+      // 5. Trigger cloud synchronization as normal
       refreshFromCloud(false, true);
     }
     
     initializeOfflineCache();
+    return () => {
+      if (cleanupTimer) clearTimeout(cleanupTimer);
+    };
   }, []);
 
   // Form input states for Authentication Gate
@@ -3238,7 +3245,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
   };
 
   // Advanced Export to CSV / XLSX with custom columns (Nama Petugas, Tanggal Verifikasi, Catatan Petugas, Status Verifikasi)
-  const handleAdvancedExport = (format: 'CSV' | 'xlsx') => {
+  const handleAdvancedExport = async (format: 'CSV' | 'xlsx') => {
     if (filteredRecords.length === 0) {
       alert("Tidak ada data hasil filter untuk diekspor. Silakan ubah kriteria saringan.");
       return;
@@ -3287,6 +3294,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     const currentFormattedDate = new Date().toISOString().slice(0, 10);
 
     if (format === 'xlsx') {
+      const XLSX = await import('xlsx');
       const worksheet = XLSX.utils.json_to_sheet(exportData);
       const workbook = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(workbook, worksheet, "Laporan SLRT KITO");
@@ -4239,6 +4247,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
   const handleDownloadPDF = async () => {
     if (!selectedRecord) return;
     const rec = selectedRecord;
+    const { jsPDF } = await import('jspdf');
     
     const doc = new jsPDF({
       orientation: 'portrait',
@@ -7139,32 +7148,38 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
 
           {/* 3. PARSER CHAT TAB */}
           {activeTab === 'smart-parser' && (
-            <SmartParserTab
-              rawText={rawText}
-              setRawText={setRawText}
-              parsedPreview={parsedPreview}
-              parseStatusMsg={parseStatusMsg}
-              onParse={handleParseRawText}
-              onApply={applyParsedDataToForm}
-              samples={SMART_PARSER_SAMPLES}
-            />
+            <Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Memuat Asisten Parser...</div>}>
+              <SmartParserTab
+                rawText={rawText}
+                setRawText={setRawText}
+                parsedPreview={parsedPreview}
+                parseStatusMsg={parseStatusMsg}
+                onParse={handleParseRawText}
+                onApply={applyParsedDataToForm}
+                samples={SMART_PARSER_SAMPLES}
+              />
+            </Suspense>
           )}
 
           {/* 4. HELP PANDUAN GUIDE TAB */}
           {activeTab === 'help' && (
-            <HelpTab />
+            <Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Memuat Panduan...</div>}>
+              <HelpTab />
+            </Suspense>
           )}
 
           {/* 4.5. DASHBOARD STATISTICAL SUMMARY TAB */}
           {activeTab === 'dashboard-summary' && (
-            <DashboardSummary 
-              key={`dashboard-summary-${activeTab}-${records.length}`}
-              records={records} 
-              onSelectRecord={(id) => {
-                setSelectedRecordId(id);
-                setActiveTab('all-records');
-              }}
-            />
+            <Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">Memuat Ringkasan Statistik...</div>}>
+              <DashboardSummary 
+                key={`dashboard-summary-${activeTab}-${records.length}`}
+                records={records} 
+                onSelectRecord={(id) => {
+                  setSelectedRecordId(id);
+                  setActiveTab('all-records');
+                }}
+              />
+            </Suspense>
           )}
 
           {/* 5. FACILITATOR MANAGEMENT TAB (ONLY ADMIN ACCESS) */}
