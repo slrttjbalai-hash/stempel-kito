@@ -329,11 +329,11 @@ export const getSafeBase64Url = (srcUrl: string | undefined): string => {
   if (trimmed.includes('drive.google.com')) {
     const matchD = trimmed.match(/\/d\/([a-zA-Z0-9_-]{25,})/);
     if (matchD && matchD[1]) {
-      return `https://drive.google.com/uc?export=view&id=${matchD[1]}`;
+      return `https://drive.google.com/thumbnail?id=${matchD[1]}&sz=w1200`;
     }
     const matchId = trimmed.match(/[?&]id=([a-zA-Z0-9_-]{25,})/);
     if (matchId && matchId[1]) {
-      return `https://drive.google.com/uc?export=view&id=${matchId[1]}`;
+      return `https://drive.google.com/thumbnail?id=${matchId[1]}&sz=w1200`;
     }
   }
 

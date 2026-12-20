@@ -1053,150 +1053,150 @@ function syncRecord(data) {
   };
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6 flex flex-col gap-6 font-sans">
+    <div className="bg-white rounded-2xl border border-slate-200 p-6 flex flex-col gap-6">
       <div className="flex flex-col md:flex-row md:items-center justify-between border-b border-slate-100 pb-4 gap-4">
         <div>
-          <h3 className="text-lg font-black text-slate-900 flex items-center gap-2 font-display uppercase tracking-tight">
-            <BookOpen className="w-5 h-5 text-teal-600 animate-pulse" />
-            Pusat Dokumentasi &amp; Integrasi STEMPEL KITO
+          <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+            <BookOpen className="w-4 h-4 text-teal-700" />
+            Dokumentasi &amp; Integrasi Google Sheets
           </h3>
-          <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-            Panduan lapangan dinas sosial Tanjungbalai beserta skrip otomatisasi integrasi Google Sheets.
+          <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+            Panduan 18 parameter lapangan Dinas Sosial Kota Tanjungbalai dan skrip otomatisasi Google Apps Script.
           </p>
         </div>
 
-        {/* Navigation Tab */}
-        <div className="flex bg-slate-100 p-1 rounded-xl border border-slate-200 shrink-0 self-start md:self-center font-semibold text-[11px]">
+        <div className="flex bg-slate-100 p-1 rounded-lg border border-slate-200 shrink-0 self-start md:self-center">
           <button
+            type="button"
             onClick={() => setActiveSubTab('parameters')}
-            className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all text-xs cursor-pointer ${
+            className={`px-3 py-1.5 rounded-md flex items-center gap-1.5 transition-colors text-xs font-semibold cursor-pointer ${
               activeSubTab === 'parameters'
-                ? 'bg-white text-indigo-750 shadow-xs font-black'
-                : 'text-slate-650 hover:text-slate-900'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
             <Info className="w-3.5 h-3.5" />
             Kamus 18 Parameter
           </button>
           <button
+            type="button"
             onClick={() => setActiveSubTab('appscript')}
-            className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all text-xs cursor-pointer ${
+            className={`px-3 py-1.5 rounded-md flex items-center gap-1.5 transition-colors text-xs font-semibold cursor-pointer ${
               activeSubTab === 'appscript'
-                ? 'bg-white text-emerald-750 shadow-xs font-black'
-                : 'text-slate-650 hover:text-slate-900'
+                ? 'bg-white text-slate-900 shadow-xs'
+                : 'text-slate-600 hover:text-slate-900'
             }`}
           >
-            <Code className="w-3.5 h-3.5 text-emerald-600" />
+            <Code className="w-3.5 h-3.5 text-teal-700" />
             Google Apps Script
           </button>
         </div>
       </div>
 
       {activeSubTab === 'parameters' ? (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-150 shadow-inner flex flex-col gap-2.5">
-            <h4 className="font-bold text-indigo-900 flex items-center gap-1 text-[11.5px] uppercase tracking-wider">
-              <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-[10px]">A</span>
-              1 - 5: Identitas Kunjungan
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
+          <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 flex flex-col gap-3">
+            <h4 className="font-bold text-slate-900 flex items-center gap-2 text-xs">
+              <span className="w-5 h-5 rounded-md bg-slate-900 text-white flex items-center justify-center font-semibold text-[11px]">A</span>
+              1–5: Identitas Kunjungan
             </h4>
-            <ul className="space-y-2 text-slate-600 pl-1 leading-relaxed">
-              <li><strong>1. Nama Fasilitator</strong>: Petugas SLRT Dinas Sosial yang mengambil tanggung jawab lapangan (contoh: <i>Ahmad Fauzi</i>).</li>
-              <li><strong>2. Kelurahan</strong>: Kelurahan domisili pemohon di Kota Tanjungbalai (contoh: <i>Pahang</i>).</li>
-              <li><strong>3. Kecamatan</strong>: Kecamatan pemohon di Kota Tanjungbalai (contoh: <i>Datuk Bandar</i>).</li>
-              <li><strong>4. Hari/Tanggal</strong>: Hari pelaksanaan kunjungan langsung (contoh: <i>Senin, 01 Juni 2026</i>).</li>
-              <li><strong>5. Nama Klien</strong>: Nama kepala keluarga / representasi penerima manfaat utama (contoh: <i>Ibu Mariam</i>).</li>
+            <ul className="space-y-2 text-slate-600 leading-relaxed">
+              <li><strong className="text-slate-900">1. Nama Fasilitator:</strong> Petugas SLRT Dinas Sosial yang bertugas di lapangan (contoh: <em>Ahmad Fauzi</em>).</li>
+              <li><strong className="text-slate-900">2. Kelurahan:</strong> Kelurahan domisili pemohon di Kota Tanjungbalai (contoh: <em>Pahang</em>).</li>
+              <li><strong className="text-slate-900">3. Kecamatan:</strong> Kecamatan pemohon di Kota Tanjungbalai (contoh: <em>Datuk Bandar</em>).</li>
+              <li><strong className="text-slate-900">4. Hari/Tanggal:</strong> Hari pelaksanaan kunjungan langsung (contoh: <em>Senin, 01 Juni 2026</em>).</li>
+              <li><strong className="text-slate-900">5. Nama Klien:</strong> Nama kepala keluarga atau penerima manfaat utama (contoh: <em>Ibu Mariam</em>).</li>
             </ul>
           </div>
 
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-150 shadow-inner flex flex-col gap-2.5">
-            <h4 className="font-bold text-indigo-900 flex items-center gap-1 text-[11.5px] uppercase tracking-wider">
-              <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-[10px]">B</span>
-              6 - 10: Profil &amp; Legalitas
+          <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 flex flex-col gap-3">
+            <h4 className="font-bold text-slate-900 flex items-center gap-2 text-xs">
+              <span className="w-5 h-5 rounded-md bg-slate-900 text-white flex items-center justify-center font-semibold text-[11px]">B</span>
+              6–10: Profil &amp; Legalitas
             </h4>
-            <ul className="space-y-2 text-slate-600 pl-1 leading-relaxed">
-              <li><strong>6. Pekerjaan KRT</strong>: Pekerjaan aktif Kepala Rumah Tangga (Nelayan, Buruh Cuci, Supor Becak, Pedagang).</li>
-              <li><strong>7. Nama Kuasa</strong>: Diisi nama anak atau kerabat jika klien tidak dapat hadir langsung. Isi '-' jika tidak diwakili.</li>
-              <li><strong>8. Alamat Klien</strong>: Alamat detail agar tim Dinsos mudah mendatangi ulang lokasi (Jl., Gg., Lingkungan, RT/RW).</li>
-              <li><strong>9. No Telpon/HP</strong>: Kontak telepon aktif pemohon yang tersambung WhatsApp untuk koordinasi penyerahan bantuan.</li>
-              <li><strong>10. Dokumen</strong>: Jenis berkas fotokopi penunjang yang dipersiapkan (KK, KTP-el, SKTM dari Kelurahan setempat).</li>
+            <ul className="space-y-2 text-slate-600 leading-relaxed">
+              <li><strong className="text-slate-900">6. Pekerjaan KRT:</strong> Pekerjaan aktif Kepala Rumah Tangga (Nelayan, Buruh Cuci, Supir Becak, Pedagang).</li>
+              <li><strong className="text-slate-900">7. Nama Kuasa:</strong> Diisi nama kerabat jika klien tidak dapat hadir langsung. Isi &lsquo;-&rsquo; jika tidak diwakili.</li>
+              <li><strong className="text-slate-900">8. Alamat Klien:</strong> Alamat detail agar tim mudah mendatangi ulang lokasi (Jl., Gg., Lingkungan, RT/RW).</li>
+              <li><strong className="text-slate-900">9. No Telpon/HP:</strong> Kontak telepon aktif pemohon yang tersambung WhatsApp untuk koordinasi bantuan.</li>
+              <li><strong className="text-slate-900">10. Dokumen:</strong> Jenis berkas fotokopi penunjang (KK, KTP-el, SKTM dari kelurahan setempat).</li>
             </ul>
           </div>
 
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-150 shadow-inner flex flex-col gap-2.5">
-            <h4 className="font-bold text-indigo-900 flex items-center gap-1 text-[11.5px] uppercase tracking-wider">
-              <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-[10px]">C</span>
-              11 - 15: Sosio-Ekonomi &amp; Hunian
+          <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 flex flex-col gap-3">
+            <h4 className="font-bold text-slate-900 flex items-center gap-2 text-xs">
+              <span className="w-5 h-5 rounded-md bg-slate-900 text-white flex items-center justify-center font-semibold text-[11px]">C</span>
+              11–15: Sosio-Ekonomi &amp; Hunian
             </h4>
-            <ul className="space-y-2 text-slate-600 pl-1 leading-relaxed">
-              <li><strong>11. Status Klien</strong>: Klasifikasi kerentanan ekonomi (Sangat Miskin, Miskin, Rentan Miskin, Deshil 1).</li>
-              <li><strong>12. Bantuan Sudah Diperoleh</strong>: Sebutkan bantuan aktif saat ini (BPNT, PKH, KIS PBI APBD, atau belum ada).</li>
-              <li><strong>13. Status Rumah</strong>: Hak milik hunian saat ini (Milik Sendiri, Sewa, Menumpang, Rumah Komunal).</li>
-              <li><strong>14. Jenis Penerangan</strong>: Kapasitas daya listrik (PLN Bersubsidi 450W, PLN Non-Subsidi, Sambungan Numpang Tetangga).</li>
-              <li><strong>15. MCK</strong>: Keadaan kelayakan toilet sanitasi rumahtangga klien (Sendiri Layak, Sendiri Kurang Layak, MCK Umum).</li>
+            <ul className="space-y-2 text-slate-600 leading-relaxed">
+              <li><strong className="text-slate-900">11. Status Klien:</strong> Klasifikasi kerentanan ekonomi (Sangat Miskin, Miskin, Rentan Miskin, Desil 1).</li>
+              <li><strong className="text-slate-900">12. Bantuan Sudah Diperoleh:</strong> Bantuan aktif saat ini (BPNT, PKH, KIS PBI APBD, atau belum ada).</li>
+              <li><strong className="text-slate-900">13. Status Rumah:</strong> Kepemilikan hunian (Milik Sendiri, Sewa, Menumpang, Rumah Komunal).</li>
+              <li><strong className="text-slate-900">14. Jenis Penerangan:</strong> Kapasitas daya listrik (PLN Bersubsidi 450W, Non-Subsidi, Numpang Tetangga).</li>
+              <li><strong className="text-slate-900">15. MCK:</strong> Kondisi sanitasi rumah tangga (Sendiri Layak, Sendiri Kurang Layak, MCK Umum).</li>
             </ul>
           </div>
 
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-150 shadow-inner flex flex-col gap-2.5">
-            <h4 className="font-bold text-indigo-900 flex items-center gap-1 text-[11.5px] uppercase tracking-wider">
-              <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-[10px]">D</span>
-              16 - 18: Pengaduan &amp; Rujukan
+          <div className="bg-slate-50 p-5 rounded-xl border border-slate-200 flex flex-col gap-3">
+            <h4 className="font-bold text-slate-900 flex items-center gap-2 text-xs">
+              <span className="w-5 h-5 rounded-md bg-slate-900 text-white flex items-center justify-center font-semibold text-[11px]">D</span>
+              16–18: Pengaduan &amp; Rujukan
             </h4>
-            <ul className="space-y-2 text-slate-600 pl-1 leading-relaxed">
-              <li><strong>16. Pendapatan Perbulan</strong>: Penghasilan rata-rata KRT sebulan (contoh: <i>Rp 650.000 / Bulan</i>).</li>
-              <li><strong>17. Jenis Pengaduan</strong>: Penjelasan rinci masalah klien (anak sakit kronis denda BPJS menumpuk, rawan drop-out sekolah, janda tua tinggal sebatang kara).</li>
-              <li><strong>18. Jenis Layanan</strong>: Usulan jenis bantuan rujukan (Reaktivasi KIS PBI, Usulan Baru DTKS Kemensos, Beasiswa KIP, Renovasi Bedah Rumah RTLH).</li>
+            <ul className="space-y-2 text-slate-600 leading-relaxed">
+              <li><strong className="text-slate-900">16. Pendapatan Perbulan:</strong> Penghasilan rata-rata KRT per bulan (contoh: <em>Rp 650.000 / Bulan</em>).</li>
+              <li><strong className="text-slate-900">17. Jenis Pengaduan:</strong> Penjelasan rinci kondisi klien (sakit kronis, rawan putus sekolah, lansia tunggal).</li>
+              <li><strong className="text-slate-900">18. Jenis Layanan:</strong> Usulan bantuan rujukan (Reaktivasi KIS PBI, Usulan DTKS, Beasiswa KIP, RTLH).</li>
             </ul>
           </div>
         </div>
       ) : (
         <div className="flex flex-col gap-4 animate-fadeIn">
-          <div className="bg-teal-50 border border-teal-250 p-4 rounded-xl flex gap-3 text-xs leading-relaxed text-teal-900">
+          <div className="bg-teal-50 border border-teal-200 p-4 rounded-xl flex gap-3 text-xs leading-relaxed text-teal-950">
             <FileSpreadsheet className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
             <div>
-              <p className="font-bold text-teal-950 uppercase tracking-wide">Inisialisasi Tabel &amp; Sinkronisasi Google Sheets Otomatis</p>
-              <p className="mt-1">
-                Gunakan skrip Google Apps Script di bawah ini untuk mengubah lembar kerja Google Sheets Anda menjadi penampung data STEMPEL KITO Tanjungbalai yang otomatis terformat rapi sesuai baku mutu kedinasan, dilengkapi dengan pembuatan tombol cepat dan sistem Webhook API.
+              <p className="font-semibold text-teal-950">Inisialisasi Tabel &amp; Sinkronisasi Google Sheets Otomatis</p>
+              <p className="mt-1 text-teal-900">
+                Gunakan skrip Google Apps Script di bawah ini untuk memformat lembar kerja Google Sheets Anda dan mengaktifkan endpoint sinkronisasi STEMPEL KITO.
               </p>
             </div>
           </div>
 
-          {/* Code Section */}
-          <div className="flex flex-col rounded-xl border border-slate-200 overflow-hidden shadow-xs bg-slate-900">
-            <div className="bg-slate-800 px-4 py-2 flex items-center justify-between text-xs text-slate-300 font-mono border-b border-slate-700">
-              <span className="flex items-center gap-1.5"><Terminal className="w-3.5 h-3.5 text-emerald-400" /> STEMPEL_Kito_Integration.gs</span>
+          <div className="flex flex-col rounded-xl border border-slate-800 overflow-hidden bg-slate-900">
+            <div className="bg-slate-800 px-4 py-2.5 flex items-center justify-between text-xs text-slate-300 font-mono border-b border-slate-700">
+              <span className="flex items-center gap-2"><Terminal className="w-3.5 h-3.5 text-teal-400" /> STEMPEL_Kito_Integration.gs</span>
               <button
+                type="button"
                 onClick={copyToClipboard}
-                className="bg-slate-700 hover:bg-slate-600 active:bg-slate-850 text-white rounded px-2.5 py-1 flex items-center gap-1 transition-all cursor-pointer font-bold text-[11px]"
+                className="bg-slate-700 hover:bg-slate-600 text-white rounded-md px-3 py-1 flex items-center gap-1.5 transition-colors cursor-pointer font-sans font-semibold text-xs"
               >
                 {copied ? (
                   <>
-                    <Check className="w-3 h-3 text-emerald-400" /> Terkopos!
+                    <Check className="w-3.5 h-3.5 text-emerald-400" /> Tersalin
                   </>
                 ) : (
                   <>
-                    <Copy className="w-3 h-3" /> Salin Kode
+                    <Copy className="w-3.5 h-3.5" /> Salin Kode
                   </>
                 )}
               </button>
             </div>
-            
-            <pre className="p-4 overflow-x-auto text-[10.5px] font-mono text-slate-200 leading-normal max-h-[300px] bg-slate-925 select-all scrollbar-thin">
+
+            <pre className="p-4 overflow-x-auto text-[11px] font-mono text-slate-200 leading-relaxed max-h-[340px] select-all">
               {appScriptCode}
             </pre>
           </div>
 
-          {/* Quick Guide */}
-          <div className="border border-slate-150 p-4 rounded-xl bg-slate-50/50 flex flex-col gap-2.5">
-            <h4 className="text-[11px] font-black text-slate-800 uppercase tracking-wider flex items-center gap-1">
-              🚀 Cara Menerapkan di Google Sheet Anda:
+          <div className="border border-slate-200 p-4 rounded-xl bg-slate-50 flex flex-col gap-2.5">
+            <h4 className="text-xs font-bold text-slate-900">
+              Langkah Penerapan di Google Sheets
             </h4>
-            <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1.5 pl-1.5">
-              <li>Buka lembar kerja baru di <a href="https://sheets.google.com" target="_blank" rel="noopener noreferrer" className="text-teal-600 font-extrabold hover:underline inline-flex items-center gap-0.5">Google Sheets <ExternalLink className="w-3 h-3" /></a>.</li>
-              <li>Klik menu <b>Ekstensi (Extensions)</b> pada toolbar atas, lalu klik <b>Apps Script</b>.</li>
-              <li>Ganti kode default dengan kode yang telah Anda salin di atas.</li>
-              <li>Simpan proyek dengan menekan tombol <b>Simpan</b> (disket kecil).</li>
-              <li>Segarkan tab google sheet Anda. Anda akan melihat menu baru bernama <b>🟢 Menu STEMPEL KITO</b> muncul di samping menu bantuan.</li>
-              <li>Silakan klik <b>🟢 Menu STEMPEL KITO &gt; Inisialisasi &amp; Format Ulang Tabel</b> untuk membuat baris header toska dinas sosial Tanjungbalai secara instan!</li>
+            <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1.5 pl-1 leading-relaxed">
+              <li>Buka lembar kerja baru di <a href="https://sheets.google.com" target="_blank" rel="noopener noreferrer" className="text-teal-700 font-semibold hover:underline inline-flex items-center gap-0.5">Google Sheets <ExternalLink className="w-3 h-3" /></a>.</li>
+              <li>Klik menu <strong>Ekstensi</strong> pada toolbar atas, lalu pilih <strong>Apps Script</strong>.</li>
+              <li>Hapus kode bawaan dan tempelkan skrip yang sudah disalin di atas.</li>
+              <li>Klik <strong>Simpan</strong>, lalu klik <strong>Terapkan (Deploy)</strong> &gt; <strong>Penerapan Baru</strong> dengan akses <strong>Siapa saja (Anyone)</strong>.</li>
+              <li>Muat ulang Google Sheets Anda; menu <strong>Menu STEMPEL KITO</strong> akan muncul di sebelah menu Bantuan.</li>
+              <li>Pilih <strong>Menu STEMPEL KITO &gt; Inisialisasi &amp; Format Ulang Tabel</strong> untuk membuat baris header otomatis.</li>
             </ol>
           </div>
         </div>

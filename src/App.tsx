@@ -32,7 +32,20 @@ import {
   Map,
   Clock,
   Camera,
-  UserCheck
+  UserCheck,
+  RefreshCw,
+  LogOut,
+  BookOpen,
+  EyeOff,
+  AlertCircle,
+  AlertTriangle,
+  BarChart3,
+  SlidersHorizontal,
+  Home,
+  ArrowRight,
+  X,
+  Database,
+  Send
 } from 'lucide-react';
 
 import { motion } from 'motion/react';
@@ -1458,6 +1471,7 @@ export default function App() {
 
   // Google Sheets integration helper state
   const [syncingRecordId, setSyncingRecordId] = useState<string | null>(null);
+  const [photoFetchStatus, setPhotoFetchStatus] = useState<'idle' | 'loading' | 'legacy_script' | 'empty' | 'error'>('idle');
 
   // Input states (Form State)
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -2575,20 +2589,23 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
         cycles++;
       }
 
-      // If still exceeding target limit scale down the resolution of image iteratively
+      // If still exceeding target limit scale down the resolution and quality iteratively
+      // Guarantees base64 stays safely under Google Sheets 50,000-character cell limit even when Drive fallback triggers
       let currentCanvas = canvas;
       let shrinkAttempts = 0;
-      while ((calculatedPayloadKb > maxPayloadKb || compressedUrl.length > maxBase64Length) && shrinkAttempts < 4) {
+      let shrinkQuality = isHighRes ? 0.52 : 0.45;
+      while ((calculatedPayloadKb > maxPayloadKb || compressedUrl.length > maxBase64Length) && shrinkAttempts < 8) {
         const shrinkCanvas = document.createElement('canvas');
-        shrinkCanvas.width = Math.max(240, Math.round(currentCanvas.width * 0.78));
-        shrinkCanvas.height = Math.max(240, Math.round(currentCanvas.height * 0.78));
+        shrinkCanvas.width = Math.max(180, Math.round(currentCanvas.width * 0.78));
+        shrinkCanvas.height = Math.max(180, Math.round(currentCanvas.height * 0.78));
         const shrinkCtx = shrinkCanvas.getContext('2d');
         if (shrinkCtx) {
           shrinkCtx.drawImage(currentCanvas, 0, 0, shrinkCanvas.width, shrinkCanvas.height);
-          compressedUrl = shrinkCanvas.toDataURL('image/jpeg', isHighRes ? 0.55 : 0.45);
+          compressedUrl = shrinkCanvas.toDataURL('image/jpeg', Math.max(0.2, shrinkQuality));
           calculatedPayloadKb = (compressedUrl.length * 0.75) / 1024;
           currentCanvas = shrinkCanvas;
         }
+        shrinkQuality -= 0.05;
         shrinkAttempts++;
       }
 
@@ -3147,34 +3164,64 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
 
   // On-demand photo loader: fetches single-record photos from Google Sheets when a visited record is clicked
   useEffect(() => {
-    if (!selectedRecordId) return;
+    if (!selectedRecordId) {
+      setPhotoFetchStatus('idle');
+      return;
+    }
     const rec = records.find(r => r.id === selectedRecordId);
-    if (!rec || rec.statusKunjungan !== 'Sudah Dikunjungi') return;
+    if (!rec || rec.statusKunjungan !== 'Sudah Dikunjungi') {
+      setPhotoFetchStatus('idle');
+      return;
+    }
 
-    const hasPhotosAlready = Boolean(rec.fotoKkKtp || rec.fotoDepanRumah || rec.dokumentasiBukti);
-    if (hasPhotosAlready) return;
+    const cached = photosArchiveCache[selectedRecordId];
+    const hasPhotosAlready = Boolean(
+      rec.fotoKkKtp || rec.fotoDepanRumah || rec.dokumentasiBukti ||
+      cached?.fotoKkKtp || cached?.fotoDepanRumah || cached?.dokumentasiBukti
+    );
+    if (hasPhotosAlready) {
+      setPhotoFetchStatus('idle');
+      return;
+    }
 
     let isCancelled = false;
+    setPhotoFetchStatus('loading');
     (async () => {
       try {
         const res = await fetchWithTimeout(
           `${GOOGLE_SHEETS_API_URL}?action=getRecordPhotos&id=${encodeURIComponent(selectedRecordId)}`,
           { timeout: 15000, retries: 0 }
         );
-        if (!res.ok || isCancelled) return;
+        if (!res.ok || isCancelled) {
+          if (!isCancelled) setPhotoFetchStatus('error');
+          return;
+        }
         const data = await res.json();
-        if (isCancelled || data?.status !== 'success') return;
+        if (isCancelled) return;
+        if (data?.status !== 'success') {
+          const msg = String(data?.message || '').toLowerCase();
+          if (msg.includes('aksi tidak dikenal')) {
+            setPhotoFetchStatus('legacy_script');
+          } else {
+            setPhotoFetchStatus('empty');
+          }
+          return;
+        }
 
         const fKk = data.fotoKkKtp || '';
         const fRumah = data.fotoDepanRumah || '';
         const fBukti = data.dokumentasiBukti || '';
-        if (!fKk && !fRumah && !fBukti) return;
+        if (!fKk && !fRumah && !fBukti) {
+          setPhotoFetchStatus('empty');
+          return;
+        }
 
         saveToArchive(selectedRecordId, {
           fotoKkKtp: fKk,
           fotoDepanRumah: fRumah,
           dokumentasiBukti: fBukti
         });
+        setPhotoFetchStatus('idle');
 
         setRecords(prev =>
           prev.map(r =>
@@ -3192,14 +3239,14 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
           )
         );
       } catch (_) {
-        // Ignore silently if old script doesn't support getRecordPhotos yet
+        if (!isCancelled) setPhotoFetchStatus('error');
       }
     })();
 
     return () => {
       isCancelled = true;
     };
-  }, [selectedRecordId]);
+  }, [selectedRecordId, selectedRecord?.statusKunjungan]);
 
   // Stats per Kelurahan for all records
   const kelurahanStats = useMemo(() => {
@@ -4753,230 +4800,204 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans select-none antialiased">
       
       {isStorageExceeded && (
-        <div className="bg-gradient-to-r from-amber-600 to-amber-500 text-white px-6 py-3.5 flex items-center justify-between gap-4 font-sans border-b border-amber-700 shadow-md animate-pulse z-50">
-          <div className="flex items-center gap-3">
-            <span className="text-xl">⚠️</span>
-            <div className="text-xs md:text-sm font-bold">
-              Penyimpanan Browser Penuh (Kuota Habis)! Data Anda <span className="underline">tetap aman disimpan di memori aktif sistem ini</span>. 
-              <span className="block md:inline md:ml-1 text-amber-50 font-medium">JANGAN MENUTUP atau ME-REFRESH halaman browser ini agar data baru Anda tidak hilang sampai Anda mengirimkannya atau membersihkan ruang disk.</span>
-            </div>
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-6 py-2.5 flex items-center justify-between gap-4 z-50">
+          <div className="flex items-center gap-2.5 text-xs">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <p className="leading-snug">
+              <strong className="font-semibold">Penyimpanan browser penuh.</strong> Data Anda tetap aman di memori aktif sesi ini. Jangan tutup atau muat ulang halaman sebelum menyinkronkan ke Google Sheets.
+            </p>
           </div>
-          <button 
+          <button
+            type="button"
             onClick={() => setIsStorageExceeded(false)}
-            className="bg-white/20 hover:bg-white/30 text-white font-extrabold px-3 py-1 rounded-lg text-xs transition-all uppercase tracking-wider cursor-pointer whitespace-nowrap"
+            className="px-3 py-1 rounded-md border border-amber-300 bg-white hover:bg-amber-100 text-amber-900 text-xs font-medium cursor-pointer transition-colors whitespace-nowrap shrink-0"
           >
-            Paham
+            Mengerti
           </button>
         </div>
       )}
 
-      {/* 1. HEADER RE-DESIGNED TO BENTO SPEC */}
-      <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-6 md:px-8 shrink-0 shadow-xs z-10 font-sans">
-        <div className="flex items-center gap-3">
-          <div className="w-10 h-10 bg-white border border-slate-100 rounded-xl flex items-center justify-center overflow-hidden p-0.5 shadow-xs select-none">
-            <img 
-              src="https://upload.wikimedia.org/wikipedia/commons/9/90/LOGO_KOTA_TANJUNG_BALAI.png" 
-              alt="Logo Tanjungbalai" 
-              className="w-full h-full object-contain"
-              referrerPolicy="no-referrer"
-            />
-          </div>
-          <div>
-            <h1 className="text-base font-extrabold leading-none text-slate-900 tracking-tight font-display">STEMPEL KITO</h1>
-            <p className="text-[10px] text-slate-500 uppercase tracking-widest font-bold mt-0.5">SENTRA PELAYANAN TERPADU MASYARAKAT KOTA TANJUNGBALAI</p>
-          </div>
-          
-          {/* Cloud Database Synchronization Indicator */}
-          <div className="ml-4 pl-4 border-l border-slate-200 hidden md:flex items-center gap-2">
-            <button
-              onClick={() => refreshFromCloud(true)}
-              disabled={cloudLoading}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold transition-all ${
-                cloudLoading 
-                  ? 'bg-slate-100 text-slate-400 cursor-not-allowed scale-98 animate-pulse'
-                  : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 active:scale-95 cursor-pointer'
-              }`}
-              title="Klik untuk mensinkronisasi data langsung dengan Google Sheets secara real-time"
-            >
-              <span className={`w-2 h-2 rounded-full ${cloudLoading ? 'bg-amber-400 animate-pulse' : 'bg-emerald-500'}`} />
-              {cloudLoading ? 'Menyinkronkan...' : 'Database Terhubung'}
-            </button>
-
-            {/* Auto-Sync Toggle to Save Data Packages */}
-            <button
-              onClick={toggleAutoSync}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold border transition-all cursor-pointer ${
-                autoSyncEnabled
-                  ? 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
-                  : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
-              }`}
-              title="Aktifkan/Matikan sinkronisasi latar belakang otomatis setiap 5 menit untuk menghemat paket data internet"
-            >
-              <span>🔄 Auto-Sync:</span>
-              <span className={`px-1 rounded text-[8px] font-black ${autoSyncEnabled ? 'bg-indigo-600 text-white' : 'bg-slate-300 text-slate-700'}`}>
-                {autoSyncEnabled ? 'AKTIF (5m)' : 'MATI'}
-              </span>
-            </button>
-
-            <button
-              onClick={handleForceSynchronizeFromCloud}
-              disabled={cloudLoading}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 hover:bg-rose-100/80 active:scale-95 cursor-pointer transition-all border border-rose-150"
-              title="Klik untuk membersihkan memory cache lokal browser ini dan menarik paksa seluruh data murni langsung dari Google Sheets (Gunakan jika data di PC ini berbeda / tidak sinkron dengan PC lain)"
-            >
-              🧹 Bersihkan Cache &amp; Tarik Cloud
-            </button>
-
-            {lastCloudSync && (
-              <span className="text-[10px] text-slate-400 font-mono">
-                Aktif: {lastCloudSync}
-              </span>
-            )}
-          </div>
-        </div>
-        
-        <div className="flex items-center gap-6">
-          <div className="text-right hidden sm:block">
-            {userRole === 'admin' && (
-              <>
-                <p className="text-xs font-bold text-indigo-700 leading-none">Kito Database Admin</p>
-                <p className="text-[10px] text-slate-400 mt-1 font-mono uppercase">Dashboard Kependudukan Dinsos</p>
-              </>
-            )}
-            {userRole === 'facilitator' && (
-              <>
-                <p className="text-xs font-bold text-emerald-700 leading-none">Petugas Fasilitator Lapangan</p>
-                <p className="text-[10px] text-slate-400 mt-1 font-mono uppercase">Verifikator Kualifikasi Lansung</p>
-              </>
-            )}
-            {userRole === 'warga' && (
-              <>
-                <p className="text-xs font-bold text-amber-700 leading-none">Portal Warga Kota Tanjungbalai</p>
-                <p className="text-[10px] text-slate-400 mt-1 font-mono uppercase">Pengaduan Mandiri Klien</p>
-              </>
-            )}
-          </div>
-          
-          <div className={`w-9 h-9 rounded-xl text-white flex items-center justify-center font-bold text-xs border shadow-sm ${
-            userRole === 'admin' ? 'bg-gradient-to-tr from-indigo-500 to-indigo-600 border-indigo-300 shadow-indigo-100' :
-            userRole === 'facilitator' ? 'bg-gradient-to-tr from-emerald-500 to-emerald-600 border-emerald-300 shadow-emerald-100' :
-            'bg-gradient-to-tr from-amber-500 to-amber-600 border-amber-300 shadow-amber-100'
-          }`}>
-            {userRole === 'admin' ? 'AD' : userRole === 'facilitator' ? 'FL' : 'WR'}
+      {/* UNIFIED INSTITUTIONAL TOP BAR */}
+      <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 shrink-0">
+        <div className="max-w-[1600px] mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-4">
+          {/* Left: Civic Crest & Brand */}
+          <div className="flex items-center gap-3 min-w-0 shrink-0">
+            <div className="w-9 h-9 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-center p-1 shrink-0">
+              <img
+                src="https://upload.wikimedia.org/wikipedia/commons/9/90/LOGO_KOTA_TANJUNG_BALAI.png"
+                alt="Logo Kota Tanjungbalai"
+                className="w-full h-full object-contain"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+            <div className="min-w-0">
+              <h1 className="text-[15px] font-bold leading-none text-slate-900 tracking-tight whitespace-nowrap">
+                STEMPEL KITO
+              </h1>
+              <p className="text-[11px] text-slate-500 leading-none mt-1 whitespace-nowrap hidden sm:block">
+                Dinas Sosial Kota Tanjungbalai
+              </p>
+            </div>
           </div>
 
-          {((userRole === 'admin' && session?.role === 'admin') || 
-            (userRole === 'facilitator' && session?.role === 'facilitator')) && (
+          {/* Center: Clean Segmented Role Switcher */}
+          <nav
+            aria-label="Pilih Peran Pengguna"
+            className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200/80 overflow-x-auto max-w-full shrink-0"
+          >
             <button
               type="button"
               onClick={() => {
-                setSession(null);
-                setAuthEmail('');
-                setAuthPassword('');
-                setAuthUsername('');
+                setUserRole('admin');
                 setActiveTab('all-records');
               }}
-              className="px-3 py-1.5 border border-rose-200 bg-rose-50/50 hover:bg-rose-55 text-rose-700 text-xs font-black rounded-lg cursor-pointer transition-colors"
-              title="Keluar Sesi Aman"
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                userRole === 'admin'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+              }`}
             >
-              Keluar
+              <Shield className="w-3.5 h-3.5 shrink-0" />
+              <span>Admin</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setUserRole('facilitator');
+                setActiveTab('all-records');
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                userRole === 'facilitator'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+              }`}
+            >
+              <Users className="w-3.5 h-3.5 shrink-0" />
+              <span>Fasilitator</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setUserRole('warga');
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                userRole === 'warga'
+                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
+                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+              }`}
+            >
+              <Home className="w-3.5 h-3.5 shrink-0" />
+              <span>Portal Warga</span>
+            </button>
+          </nav>
+
+          {/* Right: Sync Action & User Context */}
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => refreshFromCloud(true)}
+              disabled={cloudLoading}
+              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+              title="Sinkronkan data terbaru dari Google Sheets"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-teal-700 ${cloudLoading ? 'animate-spin' : ''}`} />
+              <span>{cloudLoading ? 'Menyinkronkan...' : 'Sinkron'}</span>
+              {lastCloudSync && !cloudLoading && (
+                <span className="text-[11px] text-slate-400 tabular-nums border-l border-slate-200 pl-2 ml-0.5">
+                  {lastCloudSync}
+                </span>
+              )}
+            </button>
+
+            <div className="hidden lg:block w-px h-6 bg-slate-200" />
+
+            <div className="hidden xl:block text-right">
+              <p className="text-xs font-semibold text-slate-800 leading-none whitespace-nowrap">
+                {userRole === 'admin'
+                  ? 'Administrator Dinsos'
+                  : userRole === 'facilitator'
+                  ? 'Petugas Fasilitator'
+                  : 'Layanan Mandiri Warga'}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-1 leading-none whitespace-nowrap">
+                {userRole === 'admin'
+                  ? 'Pengelola Data SLRT'
+                  : userRole === 'facilitator'
+                  ? 'Verifikator Lapangan'
+                  : 'Aduan & Lacak Status'}
+              </p>
+            </div>
+
+            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-semibold text-[11px] shrink-0">
+              {userRole === 'admin' ? 'AD' : userRole === 'facilitator' ? 'FL' : 'WR'}
+            </div>
+
+            {((userRole === 'admin' && session?.role === 'admin') ||
+              (userRole === 'facilitator' && session?.role === 'facilitator')) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSession(null);
+                  setAuthEmail('');
+                  setAuthPassword('');
+                  setAuthUsername('');
+                  setActiveTab('all-records');
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-600 text-xs font-medium rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                title="Keluar Sesi"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Keluar</span>
+              </button>
+            )}
+          </div>
         </div>
       </header>
 
-      {/* PERSPECTIVE ROLE SWITCHER TOOLBAR */}
-      <section className="bg-slate-900 text-white px-6 md:px-8 py-3 flex flex-col lg:flex-row items-center justify-between gap-4 border-b border-indigo-950 font-sans shadow-inner shrink-0">
-        <div className="flex items-center gap-3">
-          <div className={`p-1.5 rounded-lg ${
-            userRole === 'admin' ? 'bg-indigo-500/10 text-indigo-450' :
-            userRole === 'facilitator' ? 'bg-emerald-500/10 text-emerald-450' :
-            'bg-amber-500/10 text-amber-450'
-          }`}>
-            <Activity className="w-5 h-5 animate-pulse" />
-          </div>
-          <div>
-            <h2 className="text-xs font-black tracking-wide uppercase text-slate-350 flex items-center gap-1.5">
-              <span>ALUR INTEGRASI 3 PIHAK:</span>
-              <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase tracking-widest ${
-                userRole === 'admin' ? 'bg-indigo-600 text-white' :
-                userRole === 'facilitator' ? 'bg-emerald-600 text-white' :
-                'bg-amber-650 text-white'
-              }`}>
-                Mode: {userRole === 'admin' ? 'Database Admin' : userRole === 'facilitator' ? 'Fasilitator' : 'Warga Mandiri'}
+      {/* INLINE OPERATIONAL SUMMARY STRIP */}
+      <section className="bg-white border-b border-slate-200 shrink-0">
+        <div className="max-w-[1600px] mx-auto px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-slate-600">
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-slate-500">Total Klien</span>
+              <span className="font-semibold text-slate-900 tabular-nums">{records.length.toLocaleString('id-ID')}</span>
+            </div>
+            <span className="text-slate-300 hidden sm:inline">·</span>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-slate-500">Terverifikasi</span>
+              <span className="font-semibold text-emerald-700 tabular-nums">
+                {records.filter(r => r.statusKunjungan === 'Sudah Dikunjungi').length.toLocaleString('id-ID')}
               </span>
-            </h2>
-            <p className="text-[10px] text-slate-400 mt-0.5 leading-normal">
-              Alihkan status peran Anda untuk menguji integrasi end-to-end (Admin Input Baru → Fasilitator Mengaudit &amp; Unggah Bukti → Warga Melacak Status).
-            </p>
+            </div>
+            <span className="text-slate-300 hidden sm:inline">·</span>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-slate-500">Menunggu Kunjungan</span>
+              <span className="font-semibold text-amber-700 tabular-nums">
+                {records.filter(r => r.statusKunjungan !== 'Sudah Dikunjungi').length.toLocaleString('id-ID')}
+              </span>
+            </div>
+            <span className="text-slate-300 hidden sm:inline">·</span>
+            <div className="flex items-baseline gap-1.5">
+              <span className="text-slate-500">Petugas Aktif</span>
+              <span className="font-semibold text-slate-900 tabular-nums">
+                {Array.from(new Set(records.map(r => r.namaFasilitator).filter(Boolean))).length.toLocaleString('id-ID')}
+              </span>
+            </div>
           </div>
-        </div>
 
-        <div className="flex bg-slate-800 p-1 rounded-xl border border-slate-700 max-w-full overflow-x-auto shrink-0 select-none">
-          <button 
-            type="button"
-            onClick={() => {
-              setUserRole('admin');
-              setActiveTab('all-records');
-            }}
-            className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              userRole === 'admin' 
-                ? 'bg-indigo-600 text-white shadow-md shadow-indigo-805/50 font-black' 
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <span>💻</span>
-            <span>Admin Database</span>
-          </button>
-          
-          <button 
-            type="button"
-            onClick={() => {
-              setUserRole('facilitator');
-              setActiveTab('all-records');
-            }}
-            className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              userRole === 'facilitator' 
-                ? 'bg-emerald-600 text-white shadow-md shadow-emerald-805/50 font-black' 
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <span>👥</span>
-            <span>Fasilitator</span>
-          </button>
-          
-          <button 
-            type="button"
-            onClick={() => {
-              setUserRole('warga');
-            }}
-            className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
-              userRole === 'warga' 
-                ? 'bg-amber-600 text-white shadow-md shadow-amber-805/50 font-black' 
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <span>🏡</span>
-            <span>Portal Warga</span>
-          </button>
-        </div>
-      </section>
-
-      {/* QUICK STATUS BAR METRICS */}
-      <section className="bg-slate-100/50 border-b border-slate-200/80 shrink-0">
-        <div className="max-w-7xl mx-auto px-6 py-2 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-500">
-          <div className="flex items-center gap-4 flex-wrap">
-            <span className="flex items-center gap-1"><span className="w-2 h-2 bg-indigo-600 rounded-full"></span> Database SLRT: <b>{records.length} Klien</b></span>
-            <span>•</span>
-            <span className="text-emerald-700 font-bold">Diverifikasi: {records.filter(r => r.statusKunjungan === 'Sudah Dikunjungi').length} Klien</span>
-            <span>•</span>
-            <span className="text-amber-750 font-bold">Menunggu Kunjungan: {records.filter(r => r.statusKunjungan !== 'Sudah Dikunjungi').length} Klien</span>
-            <span>•</span>
-            <span className="text-indigo-700 font-bold">Fasilitator Dinsos: {Array.from(new Set(records.map(r => r.namaFasilitator))).length} Petugas</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span className="font-mono text-[10px] uppercase font-semibold">Sistem Terintegrasi KITO</span>
+          <div className="flex items-center gap-3 text-[11px] text-slate-500">
+            <span>{unsyncedCount > 0 ? `${unsyncedCount} perubahan belum tersinkron` : 'Sinkron dengan Google Sheets'}</span>
+            <span className="text-slate-300 hidden md:inline">·</span>
+            <button
+              type="button"
+              onClick={toggleAutoSync}
+              className="hidden md:inline-flex items-center gap-1 text-slate-600 hover:text-teal-700 font-medium cursor-pointer transition-colors"
+              title="Aktifkan/Matikan sinkronisasi otomatis setiap 5 menit"
+            >
+              Auto-Sync: <span className={autoSyncEnabled ? 'text-teal-700 font-semibold' : 'text-slate-400'}>{autoSyncEnabled ? 'Aktif (5 mnt)' : 'Mati'}</span>
+            </button>
           </div>
         </div>
       </section>
@@ -4984,19 +5005,24 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
       {/* MAIN CONTAINER */}
       {userRole === 'warga' ? (
         <main className="flex-1 p-4 md:p-6 max-w-7xl mx-auto w-full overflow-y-auto font-sans flex flex-col gap-6">
-          <div className="bg-gradient-to-r from-amber-600 to-amber-700 text-white p-6 md:p-8 rounded-3xl shrink-0 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 shadow-md border border-amber-500/30">
-            <div className="max-w-2xl font-sans">
-              <span className="bg-amber-500/20 border border-amber-400/30 text-amber-100 text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full">
+          <div className="bg-slate-900 text-white p-6 md:p-8 rounded-2xl shrink-0 flex flex-col md:flex-row justify-between items-start md:items-center gap-6 border border-slate-800">
+            <div className="max-w-2xl">
+              <p className="text-xs font-medium text-teal-300 tracking-wide">
                 Portal Pengaduan Mandiri &amp; Lacak Status
-              </span>
-              <h2 className="text-xl md:text-2xl font-black mt-3 tracking-tight font-display text-white">Hubungan Langsung Warga &amp; Dinsos Tanjungbalai</h2>
-              <p className="text-xs text-amber-100 mt-2 leading-relaxed">
-                Melalui program <b>SLRT KITO</b>, masyarakat Tanjungbalai kini dapat mendaftarkan keluhan rujukan jaminan sosial rumahtangga secara mandiri, kemudian memantau proses verifikasi kunjungan lapangan (visitation) oleh fasilitator daerah secara instan dan terbuka.
+              </p>
+              <h2 className="text-xl md:text-2xl font-bold mt-2 tracking-tight text-white">
+                Layanan Terpadu Warga &amp; Dinas Sosial Tanjungbalai
+              </h2>
+              <p className="text-sm text-slate-300 mt-2 leading-relaxed">
+                Daftarkan pengaduan rujukan jaminan sosial rumah tangga Anda secara mandiri, lalu pantau perkembangan kunjungan verifikasi lapangan oleh petugas fasilitator secara terbuka.
               </p>
             </div>
-            <div className="flex flex-col gap-2 bg-amber-900/40 p-4 rounded-2xl border border-amber-500/20 shrink-0 self-stretch md:self-auto text-center md:text-left justify-center select-text font-mono">
-              <div className="text-xl font-bold">👥 {records.filter(r => r.statusKunjungan === 'Sudah Dikunjungi').length} / {records.length}</div>
-              <div className="text-[10px] text-amber-200 uppercase tracking-wider font-extrabold">Kunjungan Terverifikasi</div>
+            <div className="bg-slate-800/80 px-5 py-4 rounded-xl border border-slate-700 shrink-0 self-stretch md:self-auto flex flex-col justify-center">
+              <div className="text-2xl font-bold tabular-nums text-white">
+                {records.filter(r => r.statusKunjungan === 'Sudah Dikunjungi').length.toLocaleString('id-ID')}
+                <span className="text-slate-400 text-base font-medium"> / {records.length.toLocaleString('id-ID')}</span>
+              </div>
+              <div className="text-xs text-slate-300 mt-1">Kunjungan terverifikasi</div>
             </div>
           </div>
 
@@ -5004,26 +5030,27 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
             
             {/* PORTAL WARGA LEFT: FORM INPUT */}
             <div className="col-span-12 lg:col-span-5 flex flex-col gap-6">
-              <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm flex flex-col gap-4">
-                <div>
-                  <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                    <span className="text-amber-600">✍️</span> FORMULIR ADUAN MANDIRI WARGA
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 md:p-6 flex flex-col gap-4">
+                <div className="border-b border-slate-100 pb-3">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <FileText className="w-4 h-4 text-teal-700" />
+                    Formulir Aduan Mandiri Warga
                   </h3>
-                  <p className="text-[11px] text-slate-500 mt-1 leading-normal font-sans">
-                    Pengajuan secara mandiri untuk diusulkan ke dalam DTKS jika rumahtangga Anda belum menerima bantuan sosial PKH/BPNT/KIS.
+                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    Pengajuan mandiri untuk diusulkan ke dalam DTKS bagi rumah tangga yang membutuhkan bantuan sosial.
                   </p>
                 </div>
 
                 {wargaFormSuccess && (
-                  <div className="bg-emerald-50 border border-emerald-250 text-emerald-800 text-xs p-4 rounded-2xl animate-fadeIn flex flex-col gap-2">
-                    <p className="font-extrabold flex items-center gap-1.5 text-emerald-900">
-                      <span className="text-base">✅</span> PENDAFTARAN BERHASIL!
+                  <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs p-4 rounded-xl animate-fadeIn flex flex-col gap-1.5">
+                    <p className="font-semibold flex items-center gap-1.5 text-emerald-900">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Pendaftaran berhasil dikirim
                     </p>
-                    <p className="leading-relaxed text-[11px] text-emerald-850 font-medium">
+                    <p className="leading-relaxed text-emerald-800">
                       {wargaFormSuccess}
                     </p>
-                    <p className="text-[9px] text-emerald-600 font-bold uppercase tracking-wider mt-1 font-mono">
-                      Petugas Dinsos ditunjuk akan berkunjung ke kediaman Anda.
+                    <p className="text-[11px] text-emerald-700 mt-1">
+                      Petugas fasilitator akan menindaklanjuti dengan kunjungan ke alamat Anda.
                     </p>
                   </div>
                 )}
@@ -5355,9 +5382,10 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
 
                   <button
                     type="submit"
-                    className="w-full bg-amber-600 hover:bg-amber-700 text-white font-bold py-3.5 px-4 rounded-xl shadow-md cursor-pointer transition-all uppercase tracking-wider text-xs flex items-center justify-center gap-2 border border-amber-650"
+                    className="w-full bg-teal-700 hover:bg-teal-800 text-white font-semibold py-3 px-4 rounded-xl cursor-pointer transition-colors text-xs flex items-center justify-center gap-2"
                   >
-                    <span>🚀</span> Kirim Laporan Aduan Mandiri
+                    <Send className="w-3.5 h-3.5" />
+                    Kirim Laporan Aduan Mandiri
                   </button>
                 </form>
               </div>
@@ -5365,13 +5393,14 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
 
             {/* PORTAL WARGA RIGHT: TRACK STATUS */}
             <div className="col-span-12 lg:col-span-7 flex flex-col gap-6">
-              <div className="bg-white rounded-3xl border border-slate-200 p-5 shadow-sm flex flex-col gap-5">
-                <div>
-                  <h3 className="text-sm font-black text-slate-900 uppercase tracking-wider flex items-center gap-2">
-                    <span className="text-indigo-600">🔍</span> TRACKER LAYANAN SLRT KITO
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 md:p-6 flex flex-col gap-5">
+                <div className="border-b border-slate-100 pb-3">
+                  <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                    <Search className="w-4 h-4 text-teal-700" />
+                    Pelacakan Status Layanan
                   </h3>
-                  <p className="text-[11px] text-slate-500 mt-1 leading-normal font-sans">
-                    Ketiklah Nama, NIK, atau No. Handphone/WhatsApp pendaftar yang didaftarkan untuk melacak status kunjungan (survei langsung) fasilitator SLRT.
+                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    Masukkan nama, NIK, atau nomor handphone pendaftar untuk memantau status kunjungan verifikasi fasilitator.
                   </p>
                 </div>
 
@@ -5412,16 +5441,16 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                             <button
                               type="button"
                               onClick={() => setWargaSearchQuery('Sahrial')}
-                              className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3 py-1.5 rounded-lg text-[9px] font-bold cursor-pointer transition-colors"
+                              className="bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors"
                             >
-                              🔎 Sahrial (Belum Dikunjungi)
+                              Sahrial (Menunggu Kunjungan)
                             </button>
                             <button
                               type="button"
                               onClick={() => setWargaSearchQuery('Siti Nur')}
-                              className="bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 px-3 py-1.5 rounded-lg text-[9px] font-bold cursor-pointer transition-colors"
+                              className="bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-200 px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors"
                             >
-                              🔎 Siti Nur (Sudah Dikunjungi)
+                              Siti Nur (Terverifikasi)
                             </button>
                           </div>
                         </div>
@@ -5440,11 +5469,11 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
 
                   if (matches.length === 0) {
                     return (
-                      <div className="bg-rose-50 border border-rose-100 p-6 rounded-2xl text-center text-rose-800 flex flex-col items-center justify-center gap-1.5 animate-fadeIn font-sans">
-                        <span className="text-2xl">⚠️</span>
-                        <h4 className="text-xs font-bold text-rose-900">Data Tidak Ditemukan!</h4>
-                        <p className="text-[11px] text-rose-600 max-w-sm leading-normal">
-                          Harap pastikan ejaan Nama atau nomor HP/WA yang ditulis sudah sesuai. Jika Anda baru saja mendaftar, silakan hubungi fungsional kota.
+                      <div className="bg-rose-50 border border-rose-200 p-6 rounded-xl text-center text-rose-800 flex flex-col items-center justify-center gap-2 animate-fadeIn">
+                        <AlertCircle className="w-6 h-6 text-rose-600" />
+                        <h4 className="text-sm font-semibold text-rose-900">Data tidak ditemukan</h4>
+                        <p className="text-xs text-rose-700 max-w-sm leading-relaxed">
+                          Pastikan ejaan nama atau nomor HP/WA sudah sesuai. Jika baru saja mendaftar, silakan hubungi petugas Dinas Sosial.
                         </p>
                       </div>
                     );
@@ -5488,79 +5517,76 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                                 <h4 className="text-sm font-black text-slate-900 mt-1.5">{rec.namaKlien}</h4>
                                 <p className="text-[11px] text-slate-550 mt-1">Alamat: {rec.alamatKlien}</p>
                               </div>
-                              <span className={`text-[10px] font-black px-3 py-1 rounded-full uppercase border ${
-                                rec.statusKunjungan === 'Sudah Dikunjungi' 
-                                  ? 'bg-emerald-100 text-emerald-800 border-emerald-250' 
+                              <span className={`text-xs font-semibold px-2.5 py-1 rounded-md border ${
+                                rec.statusKunjungan === 'Sudah Dikunjungi'
+                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                                   : rec.statusKunjungan === 'Perlu Verifikasi Ulang'
-                                    ? 'bg-amber-100 text-amber-900 border-amber-300 animate-pulse'
-                                    : 'bg-indigo-100 text-indigo-850 border-indigo-250 animate-pulse'
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-slate-100 text-slate-700 border-slate-200'
                               }`}>
-                                {rec.statusKunjungan === 'Sudah Dikunjungi' ? 'Selesai Diaudit ✓' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'Perlu Verifikasi Ulang 🔄' : 'Mengantre Survei'}
+                                {rec.statusKunjungan === 'Sudah Dikunjungi' ? 'Selesai Diverifikasi' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'Perlu Verifikasi Ulang' : 'Menunggu Kunjungan'}
                               </span>
                             </div>
 
                             {/* TIMELINE TRACKING */}
-                            <div className="relative pl-7 border-l-2 border-slate-200 flex flex-col gap-8 py-2">
+                            <div className="relative pl-7 border-l border-slate-200 flex flex-col gap-7 py-2">
                               
-                               {/* STEP 1: REGISTERED */}
+                              {/* STEP 1: REGISTERED */}
                               <div className="relative">
-                                <div className="absolute -left-[37px] top-0.5 w-4.5 h-4.5 rounded-full bg-slate-900 border-4 border-white flex items-center justify-center shadow-xs"></div>
+                                <div className="absolute -left-[34px] top-0.5 w-3.5 h-3.5 rounded-full bg-slate-900 border-2 border-white" />
                                 <div>
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <h5 className="text-xs font-black text-slate-850 uppercase tracking-wide">1. Perekaman Database SLRT</h5>
-                                    <span className="bg-emerald-500 text-white text-[8px] font-black uppercase tracking-wider px-1.5 rounded">Sukses Database</span>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <h5 className="text-xs font-bold text-slate-900">1. Perekaman Database SLRT</h5>
+                                    <span className="text-[11px] font-medium text-emerald-700">· Tercatat</span>
                                   </div>
-                                  <p className="text-[11px] text-slate-500 mt-1 leading-normal">
-                                    Pendaftaran data pengaduan rujukan rumahtangga terekam secara aman pada sistem SLRT KITO Kota Tanjungbalai.
+                                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                                    Data pengaduan rujukan rumah tangga tersimpan dalam sistem SLRT KITO Kota Tanjungbalai.
                                   </p>
-                                  <div className="mt-2 bg-white p-2 rounded-xl border border-slate-200 inline-block font-mono text-[9px] text-slate-650">
-                                    Tanggal Masuk: <b>{rec.hariTanggal}</b> • Diinput oleh: <b>{rec.diinputOleh || 'Admin'}</b>
+                                  <div className="mt-2 text-xs text-slate-600 tabular-nums">
+                                    Tanggal masuk: <strong className="text-slate-800">{rec.hariTanggal}</strong> · Diinput oleh: <strong className="text-slate-800">{rec.diinputOleh || 'Admin'}</strong>
                                   </div>
                                 </div>
                               </div>
 
                               {/* STEP 2: ASSIGNED FASILITATOR */}
                               <div className="relative">
-                                <div className="absolute -left-[37px] top-0.5 w-4.5 h-4.5 rounded-full bg-indigo-600 border-4 border-white flex items-center justify-center shadow-xs"></div>
+                                <div className="absolute -left-[34px] top-0.5 w-3.5 h-3.5 rounded-full bg-teal-700 border-2 border-white" />
                                 <div>
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <h5 className="text-xs font-black text-slate-850 uppercase tracking-wide">2. Penunjukan Petugas Lapangan</h5>
-                                    <span className="bg-emerald-500 text-white text-[8px] font-black uppercase tracking-wider px-1.5 rounded">Petugas Siap</span>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <h5 className="text-xs font-bold text-slate-900">2. Penunjukan Petugas Lapangan</h5>
+                                    <span className="text-[11px] font-medium text-teal-700">· Ditugaskan</span>
                                   </div>
-                                  <p className="text-[11px] text-slate-500 mt-1 leading-normal">
-                                    Dinas Sosial menugaskan fasilitator pendamping wilayah untuk melakukan survei visitasi instrumen 18 kriteria kelayakan ke rumah.
+                                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                                    Dinas Sosial menugaskan fasilitator wilayah untuk melakukan survei verifikasi instrumen 18 kriteria kelayakan.
                                   </p>
-                                  <div className="mt-2">
-                                    <div className="bg-white p-2 rounded-xl border border-slate-200 inline-flex items-center gap-2 text-[10px] text-slate-700 font-bold">
-                                      <span>Petugas Lapangan Wilayah Anda:</span>
-                                      <span className="bg-indigo-50 border border-indigo-200 text-indigo-700 py-0.5 px-2 rounded-md font-extrabold">
-                                        👤 {rec.namaFasilitator}
-                                      </span>
-                                    </div>
+                                  <div className="mt-2 inline-flex items-center gap-2 text-xs text-slate-700 bg-white border border-slate-200 px-3 py-1.5 rounded-lg">
+                                    <UserCheck className="w-3.5 h-3.5 text-teal-700" />
+                                    <span className="text-slate-500">Petugas:</span>
+                                    <strong className="text-slate-900">{rec.namaFasilitator}</strong>
                                   </div>
                                 </div>
                               </div>
 
                               {/* STEP 3: INSPECTION AND VERIFICATION */}
                               <div className="relative">
-                                <div className={`absolute -left-[37px] top-0.5 w-4.5 h-4.5 rounded-full border-4 border-white flex items-center justify-center shadow-xs ${
-                                  isVisited ? 'bg-emerald-600' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'bg-amber-600' : 'bg-amber-500 animate-pulse'
-                                }`}></div>
+                                <div className={`absolute -left-[34px] top-0.5 w-3.5 h-3.5 rounded-full border-2 border-white ${
+                                  isVisited ? 'bg-emerald-600' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'bg-amber-600' : 'bg-slate-400'
+                                }`} />
                                 
                                 <div>
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <h5 className="text-xs font-black text-slate-850 uppercase tracking-wide">3. Kunjungan Lapangan &amp; Verifikasi</h5>
-                                    <span className={`text-[8px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded ${
-                                      isVisited ? 'bg-emerald-500 text-white font-mono' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'bg-amber-600 text-white font-mono animate-pulse' : 'bg-amber-500 text-white font-mono'
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <h5 className="text-xs font-bold text-slate-900">3. Kunjungan Lapangan &amp; Verifikasi</h5>
+                                    <span className={`text-[11px] font-medium ${
+                                      isVisited ? 'text-emerald-700' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'text-amber-700' : 'text-slate-500'
                                     }`}>
-                                      {isVisited ? 'Sudah Dikunjungi (Verified)' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'Verifikasi Ulang Lapangan' : 'Dalam Antrean Survei'}
+                                      · {isVisited ? 'Sudah Dikunjungi' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'Perlu Verifikasi Ulang' : 'Dalam Antrean'}
                                     </span>
                                   </div>
 
                                   {!isVisited && rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? (
-                                    <div className="mt-2.5 bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl">
-                                      <p className="text-[11px] text-amber-900 leading-relaxed font-semibold">
-                                        🔄 Berkas / dokumentasi kunjungan sebelumnya ditandai oleh <b>Admin Dinsos</b> kurang lengkap atau salah.
+                                    <div className="mt-2.5 bg-amber-50 border border-amber-200 p-3.5 rounded-xl">
+                                      <p className="text-xs text-amber-900 leading-relaxed font-medium">
+                                        Berkas atau dokumentasi kunjungan sebelumnya perlu dilengkapi ulang berdasarkan tinjauan Admin Dinas Sosial.
                                       </p>
                                       {(() => {
                                         const latestReverify = [...(rec.statusHistory || [])]
@@ -5568,67 +5594,67 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                                           .find(h => h.status === 'Perlu Verifikasi Ulang');
                                         if (latestReverify) {
                                           return (
-                                            <p className="text-[10px] text-rose-700 mt-1 leading-relaxed font-bold italic">
-                                              Instruksi Perbaikan Admin: "{latestReverify.note}"
+                                            <p className="text-xs text-rose-700 mt-1.5 leading-relaxed font-medium">
+                                              Catatan perbaikan: &ldquo;{latestReverify.note}&rdquo;
                                             </p>
                                           );
                                         }
                                         return null;
                                       })()}
-                                      <p className="text-[10px] text-slate-450 mt-1.5 leading-relaxed">
-                                        Fasilitator pendamping <b>{rec.namaFasilitator}</b> akan segera menghubungi Anda kembali untuk memperbaiki data/foto lapangan.
+                                      <p className="text-xs text-amber-800 mt-1.5 leading-relaxed">
+                                        Fasilitator <strong>{rec.namaFasilitator}</strong> akan menghubungi Anda kembali untuk pembaruan data lapangan.
                                       </p>
                                     </div>
                                   ) : !isVisited ? (
-                                    <div className="mt-2.5 bg-amber-50/70 border border-amber-200 p-3.5 rounded-xl">
-                                      <p className="text-[11px] text-amber-900 leading-relaxed font-semibold">
-                                        🕒 Fasilitator SLRT <b>{rec.namaFasilitator}</b> segera berkunjung ke domisili rumahtangga Anda untuk verifikasi 18 indikator kelayakan.
+                                    <div className="mt-2.5 bg-white border border-slate-200 p-3.5 rounded-xl">
+                                      <p className="text-xs text-slate-700 leading-relaxed">
+                                        Fasilitator <strong>{rec.namaFasilitator}</strong> akan berkunjung ke alamat rumah Anda untuk verifikasi kelayakan.
                                       </p>
-                                      <p className="text-[10px] text-slate-450 mt-1.5 leading-relaxed">
-                                        Mohon siapkan dokumen fotokopi <b>Kartu Keluarga (KK)</b>, <b>KTP</b>, atau <b>rekening listrik</b> Anda saat petugas berkunjung untuk mempercepat rujukan.
+                                      <p className="text-xs text-slate-500 mt-1.5 leading-relaxed">
+                                        Mohon siapkan fotokopi <strong>Kartu Keluarga (KK)</strong>, <strong>KTP</strong>, atau rekening listrik untuk mempercepat proses.
                                       </p>
                                     </div>
                                   ) : (
-                                    <div className="mt-3 bg-white p-4 rounded-xl border border-emerald-200 flex flex-col gap-3 shadow-2xs">
-                                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-b border-slate-150 pb-2">
+                                    <div className="mt-3 bg-white p-4 rounded-xl border border-emerald-200 flex flex-col gap-3">
+                                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 border-b border-slate-100 pb-3">
                                         <div>
-                                          <p className="text-[9px] text-slate-400 font-bold uppercase">TANGGAL VERIFIKASI SELESAI</p>
-                                          <p className="text-xs font-bold text-slate-800 mt-0.5">🗓️ {rec.tanggalPemeriksaan}</p>
+                                          <p className="text-[11px] text-slate-500">Tanggal verifikasi selesai</p>
+                                          <p className="text-xs font-semibold text-slate-900 mt-0.5 tabular-nums">{rec.tanggalPemeriksaan}</p>
                                         </div>
                                         <div>
-                                          <p className="text-[9px] text-slate-400 font-bold uppercase">REKOMENDASI AUDIT SEJAHTERA</p>
-                                          <p className="text-xs font-bold text-emerald-700 mt-0.5">🏆 {rec.status} (Memenuhi Syarat)</p>
+                                          <p className="text-[11px] text-slate-500">Rekomendasi kesejahteraan</p>
+                                          <p className="text-xs font-semibold text-emerald-700 mt-0.5">{rec.status}</p>
                                         </div>
                                       </div>
 
                                       {rec.catatanPemeriksa && (
                                         <div>
-                                          <p className="text-[9px] text-slate-400 font-bold uppercase">CATATAN KHUSUS FASILITATOR</p>
-                                          <p className="text-[11px] italic text-slate-650 mt-1 leading-relaxed">
-                                            "{rec.catatanPemeriksa}"
+                                          <p className="text-[11px] text-slate-500">Catatan fasilitator</p>
+                                          <p className="text-xs text-slate-700 mt-1 leading-relaxed">
+                                            &ldquo;{rec.catatanPemeriksa}&rdquo;
                                           </p>
                                         </div>
                                       )}
 
                                       {rec.dokumentasiBukti && (
                                         <div>
-                                          <p className="text-[9px] text-slate-400 font-bold uppercase mb-1.5 font-mono">DOKUMENTASI FOTO SURVEI (UNGGAHAN FASILITATOR)</p>
+                                          <p className="text-[11px] text-slate-500 mb-1.5">Dokumentasi kunjungan lapangan</p>
                                           <div className="relative max-w-sm rounded-lg overflow-hidden border border-slate-200 bg-slate-100">
                                             <img
                                               src={rec.dokumentasiBukti}
                                               referrerPolicy="no-referrer"
                                               alt="Dokumentasi Kunjungan"
-                                              className="w-full h-32 object-cover"
+                                              className="w-full h-36 object-cover"
                                             />
-                                            <div className="absolute bottom-2 left-2 bg-slate-900/80 text-white font-mono text-[8px] px-1.5 py-0.5 rounded uppercase tracking-widest font-black">
-                                              VERIFIED GPS-STAMPED
+                                            <div className="absolute bottom-2 left-2 bg-slate-900/80 text-white text-[10px] px-2 py-0.5 rounded font-medium">
+                                              Terverifikasi di lokasi
                                             </div>
                                           </div>
                                         </div>
                                       )}
                                       
-                                      <div className="bg-emerald-50 rounded-lg p-2.5 border border-emerald-100 mt-1 text-[10px] text-emerald-800 leading-normal font-medium">
-                                        <b>Usulan Rujukan Layanan:</b> Diusulkan untuk disalurkan ke <b>{rec.jenisLayanan}</b>.
+                                      <div className="bg-emerald-50 rounded-lg p-3 border border-emerald-100 text-xs text-emerald-900 leading-relaxed">
+                                        <strong>Usulan rujukan layanan:</strong> {rec.jenisLayanan}
                                       </div>
                                     </div>
                                   )}
@@ -5651,44 +5677,48 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
           </div>
         </main>
       ) : (userRole === 'admin' && session?.role !== 'admin') || (userRole === 'facilitator' && session?.role !== 'facilitator') ? (
-        <main className="flex-1 p-4 md:p-10 max-w-xl mx-auto w-full flex flex-col justify-center animate-fadeIn font-sans">
-          <div className="bg-white rounded-3xl border border-slate-200 p-6 md:p-8 shadow-xl flex flex-col gap-6 relative">
-            
-            <div className="absolute -top-3 left-6 bg-gradient-to-r from-indigo-600 to-indigo-800 text-white text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full shadow-md">
-              Sistem Jaminan Sosial • SLRT KITO
-            </div>
-
-            <div className="text-center mt-2">
-              <div className="w-12 h-12 rounded-2xl bg-slate-900 border border-slate-800 mx-auto flex items-center justify-center text-white text-xl font-bold mb-3 shadow-inner">
-                {userRole === 'admin' ? '💻' : '👥'}
+        <main className="flex-1 px-4 py-10 md:py-16 max-w-md mx-auto w-full flex flex-col justify-center animate-fadeIn">
+          <div className="bg-white rounded-2xl border border-slate-200 p-7 md:p-8 shadow-sm flex flex-col gap-6">
+            <div className="text-center flex flex-col items-center">
+              <div className="w-12 h-12 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-center p-1.5 mb-4">
+                <img
+                  src="https://upload.wikimedia.org/wikipedia/commons/9/90/LOGO_KOTA_TANJUNG_BALAI.png"
+                  alt="Logo Kota Tanjungbalai"
+                  className="w-full h-full object-contain"
+                  referrerPolicy="no-referrer"
+                />
               </div>
-              <h3 className="text-lg font-black text-slate-900 leading-tight uppercase font-display">
-                {userRole === 'admin' ? 'Gerbang Masuk Admin' : isRegisterMode ? 'Daftar Fasilitator Baru' : 'Masuk Fasilitator Lapangan'}
+              <p className="text-xs font-medium text-teal-700 tracking-wide">
+                Sistem Informasi SLRT · Kota Tanjungbalai
+              </p>
+              <h3 className="text-xl font-bold text-slate-900 mt-1 tracking-tight">
+                {userRole === 'admin' ? 'Masuk Administrator' : isRegisterMode ? 'Registrasi Fasilitator' : 'Masuk Fasilitator Lapangan'}
               </h3>
-              <p className="text-[11px] text-slate-500 mt-1 leading-normal max-w-xs mx-auto">
-                {userRole === 'admin' 
-                  ? 'Halaman otorisasi khusus Administrator Dinsos SLRT KITO Tanjungbalai.' 
-                  : isRegisterMode 
-                    ? 'Buat akun fasilitator lapangan baru untuk audit data sosial rujukan daerah.' 
-                    : 'Gunakan surel dan password terverifikasi Anda untuk mengakses penugasan lapangan.'}
+              <p className="text-xs text-slate-500 mt-1.5 leading-relaxed max-w-xs">
+                {userRole === 'admin'
+                  ? 'Akses khusus Administrator Dinas Sosial Kota Tanjungbalai.'
+                  : isRegisterMode
+                    ? 'Daftarkan akun fasilitator lapangan untuk verifikasi data rujukan.'
+                    : 'Gunakan email dan kata sandi yang telah disetujui Administrator.'}
               </p>
             </div>
 
             {regSuccess && (
-              <div className="bg-emerald-50 border border-emerald-250 text-emerald-850 text-xs p-4 rounded-xl font-medium leading-relaxed">
-                <p className="font-extrabold text-emerald-950 flex items-center gap-1.5 mb-1">
-                  <span>✅</span> REGISTRASI BERHASIL!
+              <div className="bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs p-3.5 rounded-xl leading-relaxed">
+                <p className="font-semibold flex items-center gap-1.5 mb-1">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                  Registrasi berhasil dikirim
                 </p>
-                {regSuccess}
-                <p className="text-[9px] text-emerald-600 font-mono font-bold mt-2 uppercase tracking-wide">
-                  Status: PENDING_APPROVAL (Menunggu Persetujuan Admin)
+                <p>{regSuccess}</p>
+                <p className="text-[11px] text-emerald-700 mt-1.5">
+                  Status akun: Menunggu persetujuan Admin.
                 </p>
               </div>
             )}
 
             {authError && (
-              <div className="bg-rose-50 border border-rose-220 text-rose-800 text-xs p-3.5 rounded-xl font-bold flex items-center gap-2">
-                <span className="text-sm">⚠️</span> 
+              <div className="bg-rose-50 border border-rose-200 text-rose-800 text-xs p-3.5 rounded-xl font-medium flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <span className="leading-relaxed">{authError}</span>
               </div>
             )}
@@ -5696,43 +5726,45 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
             {userRole === 'admin' && (
               <form onSubmit={handleAdminLogin} className="flex flex-col gap-4">
                 <div>
-                  <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display">Username Utama *</label>
+                  <label className="text-xs font-medium text-slate-700 block mb-1.5">Username</label>
                   <input
                     type="text"
                     required
-                    placeholder="Masukkan Username Admin..."
+                    placeholder="Masukkan username admin"
                     value={authUsername}
                     onChange={(e) => setAuthUsername(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-indigo-600 transition-colors"
+                    className="w-full bg-white border border-slate-300 text-sm px-3.5 py-2.5 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15 transition-colors"
                   />
                 </div>
 
                 <div>
-                  <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display">Password Pengaman *</label>
-                  <div className="relative font-sans">
+                  <label className="text-xs font-medium text-slate-700 block mb-1.5">Kata Sandi</label>
+                  <div className="relative">
                     <input
                       type={showPassword ? "text" : "password"}
                       required
-                      placeholder="Masukkan Password rujukan..."
+                      placeholder="Masukkan kata sandi"
                       value={authPassword}
                       onChange={(e) => setAuthPassword(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl pr-10 text-slate-800 focus:outline-none focus:border-indigo-605 transition-colors font-mono"
+                      className="w-full bg-white border border-slate-300 text-sm px-3.5 py-2.5 rounded-lg pr-11 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15 transition-colors"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer text-xs font-bold"
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer transition-colors"
                     >
-                      {showPassword ? '✕ Sembunyi' : '👁️ Tampilkan'}
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5 px-4 rounded-xl transition-all shadow-md mt-1 cursor-pointer uppercase tracking-wider text-xs flex items-center justify-center gap-2"
+                  className="w-full bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 px-4 rounded-lg transition-colors mt-1 cursor-pointer text-sm flex items-center justify-center gap-2"
                 >
-                  <span>🔐</span> Masuk Sebagai Admin
+                  <Lock className="w-4 h-4" />
+                  <span>Masuk sebagai Admin</span>
                 </button>
               </form>
             )}
@@ -5740,54 +5772,57 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
             {userRole === 'facilitator' && !isRegisterMode && (
               <form onSubmit={handleFacilitatorLogin} className="flex flex-col gap-4">
                 <div>
-                  <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display">Alamat Email Terdaftar *</label>
+                  <label className="text-xs font-medium text-slate-700 block mb-1.5">Alamat Email</label>
                   <input
                     type="email"
                     required
-                    placeholder="contoh: budi@slrt.id..."
+                    placeholder="nama@slrt.id"
                     value={authEmail}
                     onChange={(e) => setAuthEmail(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-600 transition-colors"
+                    className="w-full bg-white border border-slate-300 text-sm px-3.5 py-2.5 rounded-lg text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15 transition-colors"
                   />
                 </div>
 
                 <div>
-                  <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display">Kata Sandi (Password) *</label>
-                  <div className="relative font-sans">
+                  <label className="text-xs font-medium text-slate-700 block mb-1.5">Kata Sandi</label>
+                  <div className="relative">
                     <input
                       type={showPassword ? "text" : "password"}
                       required
-                      placeholder="Masukkan kata sandi..."
+                      placeholder="Masukkan kata sandi"
                       value={authPassword}
                       onChange={(e) => setAuthPassword(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl pr-10 text-slate-800 focus:outline-none focus:border-emerald-605 transition-colors font-mono"
+                      className="w-full bg-white border border-slate-300 text-sm px-3.5 py-2.5 rounded-lg pr-11 text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-700 focus:ring-2 focus:ring-teal-700/15 transition-colors"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-2.5 text-slate-400 hover:text-slate-600 cursor-pointer text-xs font-bold"
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer transition-colors"
                     >
-                      {showPassword ? '✕ Sembunyi' : '👁️ Tampilkan'}
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full bg-emerald-600 hover:bg-emerald-750 text-white font-bold py-3.5 px-4 rounded-xl transition-all shadow-md mt-1 cursor-pointer uppercase tracking-wider text-xs flex items-center justify-center gap-2"
+                  className="w-full bg-teal-700 hover:bg-teal-800 text-white font-semibold py-2.5 px-4 rounded-lg transition-colors mt-1 cursor-pointer text-sm flex items-center justify-center gap-2"
                 >
-                  <span>🔐</span> Masuk Sebagai Fasilitator
+                  <Lock className="w-4 h-4" />
+                  <span>Masuk sebagai Fasilitator</span>
                 </button>
 
-                <div className="text-center pt-2 border-t border-slate-100 text-xs">
+                <div className="text-center pt-3 border-t border-slate-100 text-xs">
                   <p className="text-slate-500">
-                    Belum punya akun?{" "}
+                    Belum memiliki akun?{' '}
                     <button
                       type="button"
                       onClick={() => { setIsRegisterMode(true); setAuthError(null); setRegSuccess(null); }}
-                      className="text-emerald-700 font-bold hover:underline cursor-pointer"
+                      className="text-teal-700 font-semibold hover:underline cursor-pointer inline-flex items-center gap-1"
                     >
-                      Daftar Fasilitator Baru ➔
+                      Daftar fasilitator baru
+                      <ArrowRight className="w-3 h-3" />
                     </button>
                   </p>
                 </div>
@@ -5798,29 +5833,29 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
               <form onSubmit={handleFacilitatorRegister} className="flex flex-col gap-3.5">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display">Nama Lengkap *</label>
+                    <label className="text-xs font-medium text-slate-700 block mb-1">Nama Lengkap</label>
                     <input
                       type="text"
                       required
-                      placeholder="Nama lengkap..."
+                      placeholder="Nama lengkap"
                       value={regName}
                       onChange={(e) => setRegName(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-650"
+                      className="w-full bg-white border border-slate-300 text-xs px-3 py-2 rounded-lg text-slate-900 focus:outline-none focus:border-teal-700"
                     />
                   </div>
 
                   <div className="relative">
-                    <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display font-black">NIK / ID Pegawai (16 Digit) *</label>
+                    <label className="text-xs font-medium text-slate-700 block mb-1">NIK / ID Pegawai</label>
                     <input
                       type="text"
                       required
                       maxLength={16}
-                      placeholder="Nomor NIK KTP..."
+                      placeholder="16 digit NIK"
                       value={regNik}
                       onChange={(e) => setRegNik(e.target.value.replace(/\D/g, ''))}
                       onFocus={() => setIsRegNikFocused(true)}
                       onBlur={() => setIsRegNikFocused(false)}
-                      className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-650 font-mono tracking-widest"
+                      className="w-full bg-white border border-slate-300 text-xs px-3 py-2 rounded-lg text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
                     />
                     <NikValidationOverlay
                       nik={regNik}
@@ -5833,37 +5868,37 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display">No. HP / WA Aktif *</label>
+                    <label className="text-xs font-medium text-slate-700 block mb-1">No. HP / WhatsApp</label>
                     <input
                       type="tel"
                       required
-                      placeholder="Contoh: 0812XXXXXXXX..."
+                      placeholder="0812xxxxxxxx"
                       value={regPhone}
                       onChange={(e) => setRegPhone(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-650"
+                      className="w-full bg-white border border-slate-300 text-xs px-3 py-2 rounded-lg text-slate-900 focus:outline-none focus:border-teal-700 tabular-nums"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display">Email (Guna Log Masuk) *</label>
+                    <label className="text-xs font-medium text-slate-700 block mb-1">Alamat Email</label>
                     <input
                       type="email"
                       required
-                      placeholder="alamat@email.com..."
+                      placeholder="nama@email.com"
                       value={regEmail}
                       onChange={(e) => setRegEmail(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-650"
+                      className="w-full bg-white border border-slate-300 text-xs px-3 py-2 rounded-lg text-slate-900 focus:outline-none focus:border-teal-700"
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-xl border border-slate-150">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
                   <div>
-                    <label className="text-[9px] font-black text-slate-50 block mb-1 uppercase tracking-wider font-display text-slate-500">Wilayah Kecamatan Tugas *</label>
+                    <label className="text-[11px] font-medium text-slate-600 block mb-1">Kecamatan Tugas</label>
                     <select
                       value={regKec}
                       onChange={(e) => setRegKec(e.target.value)}
-                      className="w-full bg-white border border-slate-200 text-xs px-2.5 py-1.5 rounded-lg text-slate-850"
+                      className="w-full bg-white border border-slate-300 text-xs px-2.5 py-2 rounded-lg text-slate-800"
                     >
                       {Object.keys(TANJUNGBALAI_LOCATIONS).map(kec => (
                         <option key={kec} value={kec}>{kec}</option>
@@ -5872,11 +5907,11 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                   </div>
 
                   <div>
-                    <label className="text-[9px] font-black text-slate-50 block mb-1 uppercase tracking-wider font-display text-slate-500">Wilayah Kelurahan Tugas *</label>
+                    <label className="text-[11px] font-medium text-slate-600 block mb-1">Kelurahan Tugas</label>
                     <select
                       value={regKel}
                       onChange={(e) => setRegKel(e.target.value)}
-                      className="w-full bg-white border border-slate-200 text-xs px-2.5 py-1.5 rounded-lg text-slate-850"
+                      className="w-full bg-white border border-slate-300 text-xs px-2.5 py-2 rounded-lg text-slate-800"
                     >
                       {TANJUNGBALAI_LOCATIONS[regKec]?.map(kel => (
                         <option key={kel} value={kel}>{kel}</option>
@@ -5887,56 +5922,56 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display">Sandi Baru *</label>
+                    <label className="text-xs font-medium text-slate-700 block mb-1">Kata Sandi Baru</label>
                     <input
                       type="password"
                       required
-                      placeholder="Kata Sandi..."
+                      placeholder="Buat kata sandi"
                       value={regPassword}
                       onChange={(e) => setRegPassword(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-650 font-mono"
+                      className="w-full bg-white border border-slate-300 text-xs px-3 py-2 rounded-lg text-slate-900 focus:outline-none focus:border-teal-700"
                     />
                   </div>
 
                   <div>
-                    <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider font-display font-black">Ulangi Sandi *</label>
+                    <label className="text-xs font-medium text-slate-700 block mb-1">Konfirmasi Sandi</label>
                     <input
                       type="password"
                       required
-                      placeholder="Ulang Sandi..."
+                      placeholder="Ulangi kata sandi"
                       value={regConfirmPassword}
                       onChange={(e) => setRegConfirmPassword(e.target.value)}
-                      className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-650 font-mono"
+                      className="w-full bg-white border border-slate-300 text-xs px-3 py-2 rounded-lg text-slate-900 focus:outline-none focus:border-teal-700"
                     />
                   </div>
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-4 rounded-xl shadow-md cursor-pointer uppercase tracking-wider text-xs flex items-center justify-center gap-1.5 border border-emerald-650"
+                  className="w-full bg-teal-700 hover:bg-teal-800 text-white font-semibold py-2.5 px-4 rounded-lg cursor-pointer text-sm flex items-center justify-center gap-2 transition-colors mt-1"
                 >
-                  <span>📝</span> Kirim Formulir Registrasi
+                  <UserCheck className="w-4 h-4" />
+                  <span>Kirim Formulir Registrasi</span>
                 </button>
 
-                <div className="text-center pt-1 border-t border-slate-100 text-[11px]">
+                <div className="text-center pt-2 border-t border-slate-100 text-xs">
                   <p className="text-slate-500">
-                    Sudah mendaftar sebelumnya?{" "}
+                    Sudah memiliki akun?{' '}
                     <button
                       type="button"
                       onClick={() => { setIsRegisterMode(false); setAuthError(null); }}
-                      className="text-emerald-700 font-bold hover:underline cursor-pointer"
+                      className="text-teal-700 font-semibold hover:underline cursor-pointer"
                     >
-                      Silakan Masuk ➔
+                      Kembali ke halaman masuk
                     </button>
                   </p>
                 </div>
               </form>
             )}
 
-            <div className="text-center font-mono text-[9px] uppercase font-bold text-slate-400 border-t border-slate-100 pt-3">
-              Dinas Sosial Kota Tanjungbalai &bull; SLRT KITO
+            <div className="text-center text-[11px] text-slate-400 border-t border-slate-100 pt-3">
+              Dinas Sosial Kota Tanjungbalai · STEMPEL KITO
             </div>
-
           </div>
         </main>
       ) : (
@@ -5945,114 +5980,129 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
         {/* SIDEBAR NAVIGATION & LIST */}
         <section className="col-span-12 lg:col-span-3 flex flex-col gap-5 self-start h-full">
           
-          {/* Bento Navigation Cards */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col gap-1 shrink-0 font-sans">
-            <h4 className="text-[10px] font-black text-slate-450 uppercase tracking-widest px-2 pb-2 border-b border-slate-150 mb-2">MENU DASBOR</h4>
+          {/* Primary Sidebar Navigation */}
+          <nav aria-label="Menu Utama" className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-col gap-0.5 shrink-0">
+            <h4 className="text-[11px] font-semibold text-slate-500 px-3 pt-1 pb-2">Menu Utama</h4>
             
             <button
+              type="button"
               onClick={handleViewDatabaseKunjungan}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
-                activeTab === 'all-records' 
-                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-200'
-                  : 'text-slate-650 hover:bg-slate-50 hover:text-slate-905'
+              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
+                activeTab === 'all-records'
+                  ? 'bg-slate-900 text-white font-semibold'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span>📂 Database Kunjungan</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.5 rounded-md ${activeTab === 'all-records' ? 'bg-indigo-700 text-white' : 'bg-slate-100 text-slate-550 font-bold'}`}>
-                {records.length}
+              <span className="flex items-center gap-2.5">
+                <Database className={`w-4 h-4 shrink-0 ${activeTab === 'all-records' ? 'text-teal-300' : 'text-slate-400'}`} />
+                <span>Database Kunjungan</span>
+              </span>
+              <span className={`text-[11px] tabular-nums ${activeTab === 'all-records' ? 'text-slate-300' : 'text-slate-500'}`}>
+                {records.length.toLocaleString('id-ID')}
               </span>
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('dashboard-summary')}
               id="dashboard-tab-trigger"
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
-                activeTab === 'dashboard-summary' 
-                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-200'
-                  : 'text-slate-650 hover:bg-slate-50 hover:text-slate-905'
+              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
+                activeTab === 'dashboard-summary'
+                  ? 'bg-slate-900 text-white font-semibold'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span>📊 Ringkasan Statistik</span>
-              <span className="bg-indigo-100 text-indigo-700 text-[9px] font-black px-1.5 py-0.5 rounded border border-indigo-200">
-                Baru
+              <span className="flex items-center gap-2.5">
+                <BarChart3 className={`w-4 h-4 shrink-0 ${activeTab === 'dashboard-summary' ? 'text-teal-300' : 'text-slate-400'}`} />
+                <span>Ringkasan Statistik</span>
               </span>
             </button>
 
             <button
+              type="button"
               onClick={() => { resetForm(); setActiveTab('add-record'); }}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
+              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
                 activeTab === 'add-record' && !editingId
-                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-200'
-                  : 'text-slate-650 hover:bg-slate-50 hover:text-slate-905'
+                  ? 'bg-slate-900 text-white font-semibold'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span>➕ Input Kunjungan Baru</span>
+              <span className="flex items-center gap-2.5">
+                <Plus className={`w-4 h-4 shrink-0 ${activeTab === 'add-record' && !editingId ? 'text-teal-300' : 'text-slate-400'}`} />
+                <span>Input Kunjungan Baru</span>
+              </span>
               {editingId && (
-                <span className="bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-md animate-pulse">
-                  EDITING
+                <span className="text-[11px] font-semibold text-amber-600">
+                  Menyunting
                 </span>
               )}
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('smart-parser')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
-                activeTab === 'smart-parser' 
-                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-200'
-                  : 'text-slate-650 hover:bg-slate-50 hover:text-slate-905'
+              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
+                activeTab === 'smart-parser'
+                  ? 'bg-slate-900 text-white font-semibold'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span>🪄 Asisten Parser WhatsApp</span>
-              <span className="bg-amber-100 text-amber-800 text-[9px] font-black px-1.5 py-0.5 rounded border border-amber-200">
-                Praktis
+              <span className="flex items-center gap-2.5">
+                <Wand2 className={`w-4 h-4 shrink-0 ${activeTab === 'smart-parser' ? 'text-teal-300' : 'text-slate-400'}`} />
+                <span>Parser WhatsApp</span>
               </span>
             </button>
 
             <button
+              type="button"
               onClick={() => setActiveTab('help')}
-              className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 cursor-pointer ${
-                activeTab === 'help' 
-                  ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-200'
-                  : 'text-slate-650 hover:bg-slate-50 hover:text-slate-905'
+              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center gap-2.5 cursor-pointer ${
+                activeTab === 'help'
+                  ? 'bg-slate-900 text-white font-semibold'
+                  : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span>📖 Panduan 18 Lapangan</span>
+              <BookOpen className={`w-4 h-4 shrink-0 ${activeTab === 'help' ? 'text-teal-300' : 'text-slate-400'}`} />
+              <span>Panduan &amp; Skrip Sheets</span>
             </button>
 
             {userRole === 'admin' && (
               <button
                 type="button"
                 onClick={() => setActiveTab('facilitators')}
-                className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-bold transition-all flex items-center justify-between cursor-pointer ${
-                  activeTab === 'facilitators' 
-                    ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-200'
-                    : 'text-slate-650 hover:bg-slate-50 hover:text-slate-905'
+                className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
+                  activeTab === 'facilitators'
+                    ? 'bg-slate-900 text-white font-semibold'
+                    : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                <span className="flex items-center gap-1.5">👥 Verifikasi Petugas</span>
+                <span className="flex items-center gap-2.5">
+                  <Users className={`w-4 h-4 shrink-0 ${activeTab === 'facilitators' ? 'text-teal-300' : 'text-slate-400'}`} />
+                  <span>Verifikasi Petugas</span>
+                </span>
                 {facilitators.filter(f => f.status === 'PENDING_APPROVAL').length > 0 ? (
-                  <span className="bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-md animate-pulse">
-                    {facilitators.filter(f => f.status === 'PENDING_APPROVAL').length} BARU
+                  <span className="text-[11px] font-semibold text-rose-600 tabular-nums">
+                    {facilitators.filter(f => f.status === 'PENDING_APPROVAL').length} menunggu
                   </span>
                 ) : (
-                  <span className="text-[9px] text-slate-400 font-mono font-bold">
-                    {facilitators.length} Total
+                  <span className={`text-[11px] tabular-nums ${activeTab === 'facilitators' ? 'text-slate-300' : 'text-slate-500'}`}>
+                    {facilitators.length}
                   </span>
                 )}
               </button>
             )}
-          </div>
+          </nav>
 
           {/* ACTIVE RECORD SELECTOR & FILTERS (Only visible and useful on database screen) */}
           {activeTab === 'all-records' && (
-            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden h-[900px] lg:h-[820px]">
+            <div className="bg-white rounded-2xl border border-slate-200 flex flex-col overflow-hidden h-[880px] lg:h-[820px]">
               
               {/* Filter Headline */}
-              <div className="p-4 border-b border-slate-150 bg-slate-50/50 flex flex-col gap-2.5 shrink-0">
+              <div className="p-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col gap-2.5 shrink-0">
                 <div className="flex items-center justify-between">
-                  <h2 className="font-extrabold text-xs text-slate-800 tracking-wide">DAFTAR ANTRIAN</h2>
-                  <span className="text-[10px] bg-indigo-50 text-indigo-700 border border-indigo-100 px-2 py-0.5 rounded font-mono font-bold">
-                    {filteredRecords.length} Data
+                  <h2 className="font-semibold text-xs text-slate-900">Daftar Antrian Klien</h2>
+                  <span className="text-xs text-slate-500 tabular-nums font-medium">
+                    {filteredRecords.length.toLocaleString('id-ID')} data
                   </span>
                 </div>
 
@@ -6103,12 +6153,12 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                   <select
                     value={filterKunjungan}
                     onChange={(e) => setFilterKunjungan(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg text-[10px] p-1.5 focus:border-indigo-500 text-slate-705 outline-none font-semibold text-slate-700"
+                    className="w-full bg-white border border-slate-200 rounded-lg text-xs p-1.5 focus:border-teal-700 outline-none font-medium text-slate-700"
                   >
                     <option value="">Status Kunjungan (Semua)</option>
-                    <option value="Belum Dikunjungi">🕒 Belum Dikunjungi (Pending)</option>
-                    <option value="Sudah Dikunjungi">✅ Sudah Dikunjungi (Verified)</option>
-                    <option value="Perlu Verifikasi Ulang">🔄 Perlu Verifikasi Ulang</option>
+                    <option value="Belum Dikunjungi">Belum Dikunjungi</option>
+                    <option value="Sudah Dikunjungi">Sudah Dikunjungi</option>
+                    <option value="Perlu Verifikasi Ulang">Perlu Verifikasi Ulang</option>
                   </select>
                 </div>
 
@@ -6116,9 +6166,14 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                 <button
                   type="button"
                   onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
-                  className="w-full py-2 px-2.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-100 rounded-lg text-[9px] font-black flex items-center justify-center gap-1.5 transition-colors cursor-pointer animate-pulse"
+                  className={`w-full py-2 px-3 border rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
+                    showAdvancedFilters
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+                  }`}
                 >
-                  ⚙️ {showAdvancedFilters ? 'TUTUP DETAILS FILTER & STATS' : 'BUKA RENTANG TANGGAL, PETUGAS & STATISTIK'}
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>{showAdvancedFilters ? 'Tutup Filter Lanjutan' : 'Filter Lanjutan & Periode'}</span>
                 </button>
 
                 {showAdvancedFilters && (
@@ -6302,18 +6357,17 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
               {showAdvancedFilters && (
                 <div className="bg-slate-50 border-y border-slate-200 p-3.5 flex flex-col gap-2 shrink-0">
                 <div className="flex items-center justify-between flex-wrap gap-1">
-                  <span className="text-[10px] font-black text-slate-800 uppercase tracking-wider flex items-center gap-1.5 font-display">
-                    <span className="w-2 h-2 rounded-full bg-indigo-500 animate-pulse"></span>
-                    Saringan Instan per Kelurahan
+                  <span className="text-[11px] font-semibold text-slate-800">
+                    Saring Cepat per Kelurahan
                   </span>
                   
                   {filterKelurahan && (
                     <button
                       type="button"
                       onClick={() => setFilterKelurahan('')}
-                      className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-500 text-[8.5px] font-black hover:bg-slate-100 uppercase transition-all tracking-wider cursor-pointer font-sans"
+                      className="text-[11px] font-medium text-teal-700 hover:underline cursor-pointer"
                     >
-                      Batal Saring
+                      Reset
                     </button>
                   )}
                 </div>
@@ -6387,66 +6441,61 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                         <div
                           key={rec.id}
                           onClick={() => setSelectedRecordId(rec.id)}
-                          className={`p-3 cursor-pointer transition-colors relative group ${
-                            isSelected 
-                              ? 'bg-indigo-50 border-r-4 border-indigo-600' 
+                          className={`px-3.5 py-3 cursor-pointer transition-colors relative group ${
+                            isSelected
+                              ? 'bg-teal-50/70'
                               : 'hover:bg-slate-50'
                           }`}
                         >
-                          <div className="flex justify-between items-start gap-1">
-                            <div>
-                              <p className="text-[9px] font-black uppercase text-indigo-600/80 tracking-wide font-mono">
-                                {rec.kecamatan || '-'}
-                              </p>
-                              <p className="text-xs font-bold text-slate-800 mt-0.5 flex items-center gap-1.5 flex-wrap">
-                                {rec.namaKlien || '-'}
+                          <div className="flex justify-between items-start gap-2">
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                                <span className={`truncate ${isSelected ? 'text-teal-900' : 'text-slate-900'}`}>
+                                  {rec.namaKlien || '-'}
+                                </span>
                                 {rec.isHighPriority && (
-                                  <span className="text-[7.5px] font-black px-1 py-0.5 rounded-md bg-rose-600 text-white uppercase tracking-wider animate-pulse inline-block">
-                                    🚨 PRIORITAS
+                                  <span className="text-[10px] font-semibold text-rose-700 shrink-0">
+                                    · Prioritas
                                   </span>
                                 )}
                               </p>
-                              <p className="text-[10px] text-slate-500 mt-0.5 font-sans font-medium">
-                                Saran: <span className="text-indigo-900 font-extrabold">{statusVal}</span>
+                              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
+                                {rec.kelurahan || '-'} · {rec.kecamatan || '-'}
                               </p>
+                              <div className="flex items-center gap-2 mt-1.5 text-[11px]">
+                                <span className={`font-medium ${
+                                  rec.statusKunjungan === 'Sudah Dikunjungi'
+                                    ? 'text-emerald-700'
+                                    : rec.statusKunjungan === 'Perlu Verifikasi Ulang'
+                                      ? 'text-amber-700'
+                                      : 'text-slate-500'
+                                }`}>
+                                  {rec.statusKunjungan === 'Sudah Dikunjungi' ? 'Terverifikasi' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'Verifikasi ulang' : 'Belum dikunjungi'}
+                                </span>
+                                <span className="text-slate-300">·</span>
+                                <span className="text-slate-500 truncate">{statusVal}</span>
+                              </div>
                             </div>
                             
-                            <div className="flex flex-col items-end gap-1.5 shrink-0">
-                              <span className="text-[8px] font-black px-1.5 py-0.5 rounded-md uppercase bg-emerald-50 text-emerald-800 border border-emerald-250 font-mono tracking-tight shrink-0 whitespace-nowrap">
-                                {rec.kelurahan}
-                              </span>
-                              
-                              <span className={`text-[7.5px] font-black px-1.5 py-0.5 rounded-full uppercase border tracking-wide whitespace-nowrap shrink-0 flex items-center gap-1 ${
-                                rec.statusKunjungan === 'Sudah Dikunjungi'
-                                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                                  : rec.statusKunjungan === 'Perlu Verifikasi Ulang'
-                                    ? 'bg-amber-100 text-amber-900 border-amber-250 animate-pulse'
-                                    : 'bg-indigo-50 text-indigo-800 border-indigo-200'
-                              }`}>
-                                <span className={`w-1 h-1 rounded-full ${
-                                  rec.statusKunjungan === 'Sudah Dikunjungi' ? 'bg-emerald-600' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'bg-amber-600' : 'bg-indigo-500 animate-pulse'
-                                }`}></span>
-                                {rec.statusKunjungan === 'Sudah Dikunjungi' ? 'Sudah Dikunjungi' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'Verifikasi Ulang' : 'Belum Dikunjungi'}
-                              </span>
-                              
-                              <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <div className="flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => { e.stopPropagation(); handleEditRecordSetup(rec); }}
+                                className="p-1.5 hover:bg-slate-200/70 text-slate-500 hover:text-slate-900 rounded-md cursor-pointer"
+                                title="Ubah data"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                              </button>
+                              {userRole === 'admin' && (
                                 <button
-                                  onClick={(e) => { e.stopPropagation(); handleEditRecordSetup(rec); }}
-                                  className="p-1 hover:bg-slate-200 hover:text-indigo-600 rounded"
-                                  title="Ubah data"
+                                  type="button"
+                                  onClick={(e) => { e.stopPropagation(); setShowDeleteConfirm(rec.id); }}
+                                  className="p-1.5 hover:bg-rose-100 text-slate-500 hover:text-rose-700 rounded-md cursor-pointer"
+                                  title="Hapus data"
                                 >
-                                  <Edit className="w-3 h-3" />
+                                  <Trash2 className="w-3.5 h-3.5" />
                                 </button>
-                                {userRole === 'admin' && (
-                                  <button
-                                    onClick={(e) => { e.stopPropagation(); setShowDeleteConfirm(rec.id); }}
-                                    className="p-1 hover:bg-slate-200 hover:text-rose-600 rounded"
-                                    title="Hapus data"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                )}
-                              </div>
+                              )}
                             </div>
                           </div>
                         </div>
@@ -6457,9 +6506,9 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                         <button
                           type="button"
                           onClick={() => setVisibleListLimit(prev => prev + 50)}
-                          className="w-full py-2 px-3 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-[11px] font-bold transition-colors cursor-pointer"
+                          className="w-full py-2 px-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition-colors cursor-pointer tabular-nums"
                         >
-                          Tampilkan 50 Data Berikutnya (Tersisa {filteredRecords.length - visibleListLimit})
+                          Tampilkan 50 Data Berikutnya ({filteredRecords.length - visibleListLimit} tersisa)
                         </button>
                       </div>
                     )}
@@ -6470,192 +6519,157 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
               </div>
 
               {/* Sidebar trigger to add new */}
-              <div className="p-3 border-t border-slate-100">
-                <button 
+              <div className="p-3 border-t border-slate-200 bg-slate-50/60">
+                <button
+                  type="button"
                   onClick={() => { resetForm(); setActiveTab('add-record'); }}
-                  className="w-full py-2 bg-slate-900 hover:bg-slate-850 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer text-center block uppercase tracking-wide"
+                  className="w-full py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5"
                 >
-                  + Tambah Data Baru
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Data Baru</span>
                 </button>
               </div>
             </div>
           )}
 
-          {/* SYSTEM UTILITY CADANGAN PANEL */}
-          <div className="bg-slate-100 border border-slate-200 p-4 rounded-2xl flex flex-col gap-3 font-sans shrink-0">
-            <h4 className="text-[10px] font-black text-slate-700 uppercase tracking-wider flex items-center gap-1.5 border-b border-slate-200 pb-1.5 mb-1">
-              <Download className="w-3.5 h-3.5 text-indigo-600 animate-bounce" /> OPTIMASI EKSPOR ADVANCED
+          {/* EXPORT & SYNC UTILITY PANEL */}
+          <div className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col gap-3 shrink-0">
+            <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
+              <Download className="w-4 h-4 text-teal-700" />
+              Ekspor &amp; Sinkronisasi
             </h4>
-            
-            <div className="bg-white p-2.5 rounded-xl border border-slate-200 text-[10px] text-slate-650 flex flex-col gap-1.5 shadow-xs">
-              <p className="font-extrabold text-slate-800 uppercase tracking-wider text-[8px] text-slate-500">Status Saringan Saat Ini:</p>
-              <div className="flex flex-col gap-1 text-[9px] font-semibold font-mono text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-150">
-                <div>• Fasilitator Lapangan: <b className="text-indigo-600">{selectedFacilitatorFilter === 'all' ? 'Semua Fasilitator' : selectedFacilitatorFilter}</b></div>
-                <div>• Nama Pendata (Verifier): <b className="text-teal-600">{selectedPendataFilter === 'all' ? 'Semua Pendata' : selectedPendataFilter}</b></div>
-                <div>• Periode: <b className="text-slate-700">
-                  {filterStartMonth || filterStartYear || filterEndMonth || filterEndYear ? (
-                    `${filterStartMonth ? `Bln ${filterStartMonth}` : ''} ${filterStartYear || ''} - ${filterEndMonth ? `Bln ${filterEndMonth}` : ''} ${filterEndYear || ''}`
-                  ) : (
-                    'Semua Periode'
-                  )}
-                </b></div>
-                <div>• Status Kunjungan: <b className="text-slate-700">{filterKunjungan || 'Semua'}</b></div>
-                <div>• Rentang Verifikasi: <b className="text-emerald-700">{filterVerifStartDate || filterVerifEndDate ? `${filterVerifStartDate || 'Awal'} s/d ${filterVerifEndDate || 'Akhir'}` : 'Semua Tanggal'}</b></div>
-                <div className="border-t border-slate-200 pt-1 mt-1 font-bold text-emerald-700 font-sans flex justify-between items-center text-[10px]">
-                  <span>✓ Siap Diekspor:</span>
-                  <span className="bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-md font-mono">{filteredRecords.length} Data</span>
-                </div>
-              </div>
 
-              {/* Advanced Export Buttons */}
-              <div className="flex flex-col gap-1.5 mt-1.5">
-                <button 
-                  onClick={() => handleAdvancedExport('xlsx')}
-                  className="w-full bg-emerald-600 hover:bg-emerald-700 text-white py-2 px-2.5 text-[9.5px] font-black rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-all uppercase tracking-wide shadow-md active:scale-[0.99]"
-                  title="Unduh data terseleksi dalam format Excel dengan filter aktif"
-                >
-                  🟢 Ekspor Laporan Terpadu Petugas
-                </button>
-                <div className="grid grid-cols-2 gap-2">
-                  <span className="col-span-2 text-[8px] text-slate-400 text-center font-semibold">Unduh Format Alternatif:</span>
-                  <button 
-                    onClick={() => handleAdvancedExport('CSV')}
-                    className="col-span-2 bg-slate-800 text-white hover:bg-slate-900 py-1.5 px-2 text-[9px] font-bold rounded-lg flex items-center justify-center gap-1 cursor-pointer transition-all uppercase tracking-wide shadow-xs"
-                    title="Unduh data terseleksi dalam format CSV"
-                  >
-                    📄 Unduh CSV Terpadu
-                  </button>
-                </div>
+            <div className="text-xs text-slate-600 flex flex-col gap-1.5">
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Fasilitator</span>
+                <span className="font-medium text-slate-800 truncate">{selectedFacilitatorFilter === 'all' ? 'Semua' : selectedFacilitatorFilter}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Pendata</span>
+                <span className="font-medium text-slate-800 truncate">{selectedPendataFilter === 'all' ? 'Semua' : selectedPendataFilter}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-slate-500">Status</span>
+                <span className="font-medium text-slate-800 truncate">{filterKunjungan || 'Semua'}</span>
+              </div>
+              <div className="flex justify-between gap-2 pt-1.5 mt-0.5 border-t border-slate-100">
+                <span className="text-slate-600 font-medium">Siap diekspor</span>
+                <span className="font-semibold text-teal-700 tabular-nums">{filteredRecords.length.toLocaleString('id-ID')} data</span>
               </div>
             </div>
 
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => handleAdvancedExport('xlsx')}
+                className="w-full bg-teal-700 hover:bg-teal-800 text-white py-2 px-3 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                title="Unduh data terseleksi dalam format Excel"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                Ekspor Excel (.xlsx)
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAdvancedExport('CSV')}
+                className="w-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 py-2 px-3 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                title="Unduh data terseleksi dalam format CSV"
+              >
+                <FileText className="w-3.5 h-3.5 text-slate-400" />
+                Unduh CSV
+              </button>
+            </div>
+
             {userRole === 'admin' && (
-              <div className="border-t border-slate-200 pt-2.5">
-                <span className="text-[8px] font-black text-slate-450 uppercase tracking-widest block mb-1.5">Backup JSON &amp; Impor Database</span>
-                <div className="grid grid-cols-3 gap-1">
-                  <button 
+              <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+                <span className="text-[11px] font-medium text-slate-500">Backup &amp; Impor</span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
                     onClick={handleExportJSON}
-                    className="bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 py-1.5 px-0.5 text-[8px] font-bold rounded-lg flex items-center justify-center gap-0.5 cursor-pointer transition-all text-slate-700 hover:text-indigo-700 font-sans"
-                    title="Ekspor seluruh data ke format JSON"
+                    className="bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-1 text-[11px] font-medium rounded-md flex items-center justify-center gap-1 cursor-pointer transition-colors text-slate-700"
+                    title="Ekspor seluruh data ke JSON"
                   >
-                    <Download className="w-3 h-3 text-slate-400 shrink-0" /> Ekspor JSON
+                    JSON
                   </button>
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="bg-white hover:bg-indigo-50 border border-slate-200 hover:border-indigo-200 py-1.5 px-0.5 text-[8px] font-bold rounded-lg flex items-center justify-center gap-0.5 cursor-pointer transition-all text-slate-700 hover:text-indigo-700 font-sans"
-                    title="Impor pangkalan data dari berkas JSON"
+                    className="bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-1 text-[11px] font-medium rounded-md flex items-center justify-center gap-1 cursor-pointer transition-colors text-slate-700"
+                    title="Impor data dari JSON"
                   >
-                    <Upload className="w-3 h-3 text-slate-400 shrink-0" /> Impor JSON
+                    Impor JSON
                   </button>
-                  <button 
+                  <button
+                    type="button"
                     onClick={() => csvFileInputRef.current?.click()}
-                    className="bg-white hover:bg-emerald-50 border border-slate-200 hover:border-emerald-200 py-1.5 px-0.5 text-[8px] font-bold rounded-lg flex items-center justify-center gap-0.5 cursor-pointer transition-all text-slate-700 hover:text-emerald-700 font-sans"
-                    title="Impor records rujukan SLRT dari berkas CSV"
+                    className="bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-1 text-[11px] font-medium rounded-md flex items-center justify-center gap-1 cursor-pointer transition-colors text-slate-700"
+                    title="Impor data dari CSV"
                   >
-                    <FileSpreadsheet className="w-3 h-3 text-emerald-500 shrink-0" /> Impor CSV
+                    Impor CSV
                   </button>
                 </div>
-                
-                <button 
+                <button
                   type="button"
                   onClick={handleDownloadCSVTemplate}
-                  className="w-full mt-2 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-850 hover:text-emerald-900 py-1.5 px-2 text-[8.5px] font-extrabold rounded-lg flex items-center justify-center gap-1 cursor-pointer transition-all uppercase tracking-wider shadow-xs"
-                  title="Unduh contoh template kolom CSV resmi SLRT Tanjungbalai"
+                  className="w-full text-left text-[11px] font-medium text-teal-700 hover:underline cursor-pointer flex items-center gap-1.5 pt-0.5"
                 >
-                  📥 Unduh Template CSV SLRT
+                  <Download className="w-3 h-3" />
+                  Unduh template CSV SLRT
                 </button>
               </div>
             )}
 
-            {/* Pusat Sinkronisasi Real-Time (Active Web App) */}
-            <div className="border-t border-slate-200 pt-3 flex flex-col gap-2">
-              <span className="text-[8px] font-black text-slate-500 uppercase tracking-widest flex items-center gap-1">
-                🔄 PUSAT SINKRONISASI REAL-TIME
-              </span>
-              
-              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-150 flex flex-col gap-1.5 text-[10px]">
-                <div className="flex justify-between items-center text-[9px] font-bold text-slate-650">
-                  <span>Status Koneksi:</span>
-                  <span className={`px-1.5 py-0.5 rounded text-[8px] flex items-center gap-1 uppercase tracking-wider font-mono ${
-                    cloudLoading 
-                      ? 'bg-amber-100 text-amber-850 animate-pulse' 
-                      : 'bg-emerald-50 text-emerald-700 border border-emerald-150 font-bold'
-                  }`}>
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping inline-block" />
-                    Terhubung
-                  </span>
-                </div>
-                
-                <div className="flex justify-between items-center text-[9px] font-bold text-slate-650">
-                  <span>Modifikasi Luring:</span>
-                  {unsyncedCount > 0 ? (
-                    <span className="px-1.5 py-0.5 rounded text-[8px] font-mono bg-amber-500 text-white font-black animate-bounce">
-                      {unsyncedCount} Kiriman Luring
-                    </span>
-                  ) : (
-                    <span className="px-1.5 py-0.5 rounded text-[8px] font-mono bg-slate-100 text-slate-400 font-medium">
-                      Sudah Sinkron
-                    </span>
-                  )}
-                </div>
-
-                <div className="text-[8px] text-slate-400 leading-normal italic">
-                  Data kunjungan disinkronisasikan secara manual atau otomatis setiap <b className="text-slate-600 font-mono">5 menit</b> jika fitur Auto-Sync diaktifkan untuk menghemat paket data.
-                </div>
-
-                {/* Auto Sync Toggle Button inside Sidebar */}
-                <button
-                  type="button"
-                  onClick={toggleAutoSync}
-                  className={`w-full py-2 px-3 rounded-lg border text-[10px] font-black transition-all flex items-center justify-between cursor-pointer select-none ${
-                    autoSyncEnabled
-                      ? 'bg-indigo-50 border-indigo-200 text-indigo-800'
-                      : 'bg-slate-50 border-slate-200 text-slate-600'
-                  }`}
-                >
-                  <span className="flex items-center gap-1.5">
-                    <span>🔄</span>
-                    <span>Sinkronisasi Otomatis (5 Menit)</span>
-                  </span>
-                  <span className={`px-1.5 py-0.5 rounded text-[8px] font-black ${
-                    autoSyncEnabled ? 'bg-indigo-600 text-white' : 'bg-slate-300 text-slate-700'
-                  }`}>
-                    {autoSyncEnabled ? 'AKTIF' : 'MATI'}
-                  </span>
-                </button>
+            {/* Cloud Sync Controls */}
+            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="font-medium text-slate-500">Sinkronisasi Cloud</span>
+                <span className={`font-semibold ${unsyncedCount > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                  {unsyncedCount > 0 ? `${unsyncedCount} luring` : 'Tersinkron'}
+                </span>
               </div>
+
+              <button
+                type="button"
+                onClick={toggleAutoSync}
+                className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 flex items-center justify-between cursor-pointer transition-colors"
+              >
+                <span>Auto-Sync (5 menit)</span>
+                <span className={`font-semibold ${autoSyncEnabled ? 'text-teal-700' : 'text-slate-400'}`}>
+                  {autoSyncEnabled ? 'Aktif' : 'Mati'}
+                </span>
+              </button>
 
               {unsyncedCount > 0 ? (
                 <button
                   type="button"
                   onClick={handleSyncAllOfflineChanges}
                   disabled={cloudLoading}
-                  className="w-full bg-amber-500 hover:bg-amber-600 disabled:bg-slate-350 text-white font-black py-2.5 px-3 rounded-lg flex items-center justify-center gap-1.5 text-[10px] transition-all cursor-pointer shadow-md select-none uppercase tracking-wider active:scale-[0.98]"
-                  title="Klik untuk menyinkronisasikan perubahan data luring Anda langsung ke Google Sheets"
+                  className="w-full bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white font-semibold py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 text-xs transition-colors cursor-pointer"
                 >
-                  🚀 Sinkronkan {unsyncedCount} Data Sekarang
+                  <Upload className="w-3.5 h-3.5" />
+                  Kirim {unsyncedCount} Data Luring
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => refreshFromCloud(true)}
                   disabled={cloudLoading}
-                  className="w-full bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-350 text-white font-bold py-2.5 px-3 rounded-lg flex items-center justify-center gap-1.5 text-[10px] transition-all cursor-pointer shadow-xs select-none uppercase tracking-wider"
-                  title="Klik untuk memaksa tarik data terbaru dari Google Sheets sekarang"
+                  className="w-full bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white font-medium py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 text-xs transition-colors cursor-pointer"
                 >
-                  📡 {cloudLoading ? 'Menyinkronkan...' : 'Refresh Tarik Cloud'}
+                  <RefreshCw className={`w-3.5 h-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
+                  {cloudLoading ? 'Menyinkronkan...' : 'Muat Ulang dari Cloud'}
                 </button>
               )}
 
-              {/* Force Sync Option */}
               <button
                 type="button"
                 onClick={handleForceSynchronizeFromCloud}
                 disabled={cloudLoading}
-                className="w-full mt-1 bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 hover:text-rose-900 py-2.5 px-3 rounded-lg flex items-center justify-center gap-1 cursor-pointer transition-all uppercase tracking-wider text-[9.5px] font-extrabold select-none shadow-xs"
-                title="Bersihkan semua cache luring di browser ini dan sinkronisasikan murni dari Google Sheets (Gunakan jika data di PC ini berbeda / tidak sinkron dengan PC lain)"
+                className="w-full bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-600 hover:text-rose-700 py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-colors text-[11px] font-medium"
+                title="Bersihkan cache browser dan tarik ulang data murni dari Google Sheets"
               >
-                🧹 Sinkron Paksa &amp; Hapus Cache Browser
+                <RotateCcw className="w-3 h-3" />
+                Bersihkan Cache &amp; Tarik Ulang
               </button>
 
               {userRole === 'admin' && (
@@ -6663,41 +6677,44 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                   type="button"
                   onClick={handleBulkSyncToGoogleSheets}
                   disabled={syncingRecordId !== null}
-                  className="w-full bg-slate-800 hover:bg-slate-900 border border-slate-700 disabled:bg-slate-350 text-white font-extrabold py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 text-[9px] transition-all cursor-pointer shadow-xs select-none uppercase tracking-wide mt-1"
-                  title="Khusus Admin: Ekspor seluruh data rujukan lokal untuk ditulis secara massal ke Google Sheets"
+                  className="w-full bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-50 text-slate-700 font-medium py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-[11px] transition-colors cursor-pointer"
+                  title="Khusus Admin: Kirim seluruh data lokal ke Google Sheets"
                 >
-                  📊 {syncingRecordId === 'all' ? 'Ekspor Massal...' : 'Ekspor Massal Central Ke Sheets'}
+                  <Database className="w-3 h-3 text-slate-400" />
+                  {syncingRecordId === 'all' ? 'Mengirim massal...' : 'Ekspor Massal ke Sheets'}
                 </button>
               )}
             </div>
 
-            <input 
-              type="file" 
-              ref={fileInputRef} 
-              onChange={handleImportJSON} 
-              accept=".json" 
-              className="hidden" 
+            <input
+              type="file"
+              ref={fileInputRef}
+              onChange={handleImportJSON}
+              accept=".json"
+              className="hidden"
             />
-            <input 
-              type="file" 
-              ref={csvFileInputRef} 
-              onChange={handleImportCSV} 
-              accept=".csv" 
-              className="hidden" 
+            <input
+              type="file"
+              ref={csvFileInputRef}
+              onChange={handleImportCSV}
+              accept=".csv"
+              className="hidden"
             />
             {userRole === 'admin' && (
-              <div className="flex flex-col gap-2.5 mt-2.5 pt-2 border-t border-slate-100">
-                <button 
+              <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
                   onClick={handleResetToDemo}
-                  className="text-[10px] text-slate-400 hover:text-indigo-600 text-left cursor-pointer transition-colors flex items-center gap-1"
+                  className="text-[11px] text-slate-500 hover:text-slate-800 text-left cursor-pointer transition-colors flex items-center gap-1.5"
                 >
-                  <RotateCcw className="w-2.5 h-2.5" /> Atur Ulang Data Simulasi
+                  <RotateCcw className="w-3 h-3" /> Atur ulang data simulasi
                 </button>
-                <button 
+                <button
+                  type="button"
                   onClick={handleClearDatabase}
-                  className="text-[10px] text-slate-400 hover:text-rose-600 text-left cursor-pointer transition-colors flex items-center gap-1 font-bold"
+                  className="text-[11px] text-rose-600 hover:text-rose-800 text-left cursor-pointer transition-colors flex items-center gap-1.5 font-medium"
                 >
-                  <Trash2 className="w-2.5 h-2.5 text-rose-500" /> Kosongkan Semua Data Inputan
+                  <Trash2 className="w-3 h-3" /> Kosongkan semua data
                 </button>
               </div>
             )}
@@ -6727,6 +6744,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                   onSyncSheets={handleSyncToGoogleSheets}
                   isSyncingSheets={syncingRecordId === selectedRecord.id}
                   onMarkReverification={handleMarkReverification}
+                  photoFetchStatus={photoFetchStatus}
                 />
               ) : (
                 <div className="bg-white rounded-2xl border border-slate-150 p-12 text-center text-slate-450 flex flex-col items-center justify-center gap-3 shadow-xs">
@@ -6738,23 +6756,24 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                 </div>
               )}
 
-              {/* D3 OR BULK MARKDOWN TABLE GENERATOR AT THE BOTTOM */}
-              <div className="bg-slate-900 text-slate-100 p-5 rounded-2xl border border-slate-800 shadow-xl mt-2 flex flex-col gap-3">
+              {/* BULK MARKDOWN TABLE GENERATOR AT THE BOTTOM */}
+              <div className="bg-slate-900 text-slate-100 p-5 rounded-2xl border border-slate-800 mt-2 flex flex-col gap-3">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
                   <div>
-                    <h4 className="text-xs font-black text-indigo-400 uppercase tracking-wider flex items-center gap-1.5 font-mono">
-                      <FileSpreadsheet className="w-4 h-4 text-indigo-400" /> RINGKASAN TABEL MARKDOWN (HASIL FILTER)
+                    <h4 className="text-xs font-semibold text-white flex items-center gap-2">
+                      <FileSpreadsheet className="w-4 h-4 text-teal-400" /> Ringkasan Tabel Markdown (Hasil Filter)
                     </h4>
-                    <p className="text-[10px] text-slate-400 leading-normal mt-1 pr-6 italic">
-                      Salin output tabel Markdown ini untuk langsung Anda tempelkan pada arsip laporan bulanan, format pengisian dokumen, atau email Dinas Sosial Kota Tanjungbalai.
+                    <p className="text-xs text-slate-400 leading-relaxed mt-1">
+                      Salin format tabel Markdown ini untuk laporan bulanan, dokumen resmi, atau email Dinas Sosial.
                     </p>
                   </div>
                   <button
+                    type="button"
                     onClick={() => handleCopyToClipboard(generateMarkdownTable(filteredRecords), 'tbl')}
-                    className="bg-slate-800 hover:bg-slate-700 text-white font-bold text-xs px-4 py-2 rounded-xl flex items-center justify-center gap-1.5 transition-all shrink-0 cursor-pointer self-start sm:self-center uppercase tracking-wide border border-slate-700"
+                    className="bg-slate-800 hover:bg-slate-700 text-white font-medium text-xs px-3.5 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-colors shrink-0 cursor-pointer self-start sm:self-center border border-slate-700"
                   >
-                    {copiedRecordId === 'tbl' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Clipboard className="w-3.5 h-3.5 text-slate-400" />}
-                    <span>{copiedRecordId === 'tbl' ? 'Tabel Tersalin!' : 'Salin Tabel'}</span>
+                    {copiedRecordId === 'tbl' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Clipboard className="w-3.5 h-3.5 text-slate-300" />}
+                    <span>{copiedRecordId === 'tbl' ? 'Tabel tersalin' : 'Salin Tabel'}</span>
                   </button>
                 </div>
 
@@ -6778,15 +6797,16 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden font-sans">
               <div className="bg-slate-50 border-b border-slate-200 px-6 py-4 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
                 <div>
-                  <h3 className="text-base font-extrabold text-slate-900 font-display">
-                    {editingId ? 'Form SUNTING Data Laporan Klien' : 'Form INPUT Data Rujukan Baru (18 Lapangan Kerja)'}
+                  <h3 className="text-base font-bold text-slate-900">
+                    {editingId ? 'Sunting Data Laporan Klien' : 'Input Data Rujukan Baru'}
                   </h3>
-                  <p className="text-[10px] text-slate-550 mt-1 uppercase tracking-wide">Kota Tanjungbalai - Sistem Rujukan Terpadu</p>
+                  <p className="text-xs text-slate-500 mt-0.5">Formulir 18 indikator layanan · Dinas Sosial Kota Tanjungbalai</p>
                 </div>
                 
                 <button
+                  type="button"
                   onClick={() => { resetForm(); handleViewDatabaseKunjungan(); }}
-                  className="text-xs text-slate-550 hover:text-slate-800 bg-white border border-slate-250 py-1.5 px-3 rounded-lg hover:bg-slate-50 transition-all cursor-pointer"
+                  className="text-xs font-medium text-slate-700 hover:text-slate-900 bg-white border border-slate-200 py-1.5 px-3 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
                 >
                   Kembali ke Database
                 </button>
@@ -7245,11 +7265,11 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
           {/* 5. FACILITATOR MANAGEMENT TAB (ONLY ADMIN ACCESS) */}
           {activeTab === 'facilitators' && userRole === 'admin' && (
             <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-sm flex flex-col gap-6 font-sans">
-              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-100 pb-4">
                 <div>
-                  <h2 className="text-base font-black text-slate-900 uppercase tracking-tight font-display">Verifikasi Registrasi &amp; Persetujuan Petugas Lapangan</h2>
-                  <p className="text-[11px] text-slate-500 mt-0.5 leading-relaxed">
-                    Sesuai prosedur keamanan GovTech, semua pendaftar petugas survei dikunci sampai Administrator memberikan status Aktif (Approved).
+                  <h2 className="text-base font-bold text-slate-900">Verifikasi Registrasi &amp; Persetujuan Petugas</h2>
+                  <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                    Seluruh pendaftar petugas lapangan dikunci hingga disetujui oleh Administrator Dinas Sosial.
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5 flex-wrap">
@@ -7257,45 +7277,37 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                     type="button"
                     onClick={() => refreshFromCloud(true)}
                     disabled={cloudLoading}
-                    className={`flex items-center gap-1.5 px-3.5 py-2 rounded-2xl border text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
-                      cloudLoading
-                        ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed scale-98'
-                        : 'bg-indigo-600 hover:bg-indigo-700 border-indigo-650 text-white hover:shadow-xs active:scale-97'
-                    }`}
+                    className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white text-xs font-semibold transition-colors cursor-pointer"
                   >
-                    🔄 {cloudLoading ? 'Menyinkronkan...' : 'Sinkron Akun Baru'}
+                    <RefreshCw className={`w-3.5 h-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
+                    <span>{cloudLoading ? 'Menyinkronkan...' : 'Sinkron Akun Baru'}</span>
                   </button>
-                  <div className="bg-slate-50 border border-slate-200 px-3.5 py-2 rounded-2xl text-[11px] text-slate-650 flex items-center gap-2 font-semibold font-sans">
-                    <span className="w-2.5 h-2.5 bg-amber-500 rounded-full animate-pulse"></span>
-                    <span>Menunggu Verifikasi: <b>{facilitators.filter(f => f.status === 'PENDING_APPROVAL').length} Orang</b></span>
+                  <div className="border border-slate-200 bg-slate-50 px-3 py-2 rounded-lg text-xs text-slate-700 tabular-nums">
+                    Menunggu: <strong className="text-slate-900">{facilitators.filter(f => f.status === 'PENDING_APPROVAL').length} orang</strong>
                   </div>
                 </div>
               </div>
 
-              {/* Alert Box untuk Solusi Bug Google Apps Script */}
-              <div className="bg-amber-50 border border-amber-300 p-4.5 rounded-2xl flex gap-3 text-xs text-amber-900 leading-relaxed shadow-xs font-sans">
-                <span className="text-base mt-0.5">⚠️</span>
+              {/* Technical Notice */}
+              <div className="bg-amber-50 border border-amber-200 p-4 rounded-xl flex gap-3 text-xs text-amber-900 leading-relaxed">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
-                  <p className="font-extrabold text-amber-950 uppercase tracking-wide flex items-center gap-1.5 flex-wrap">
-                    <span>SOLUSI STATUS AKUN KEMBALI MENUNGGU TINJAUAN (BUG GOOGLE APPS SCRIPT)</span>
-                    <span className="bg-rose-500 text-white text-[9px] font-black px-1.5 py-0.5 rounded-md uppercase">PENTING!</span>
+                  <p className="font-semibold text-amber-950">
+                    Catatan Pembaruan Google Apps Script
                   </p>
                   <p className="mt-1">
-                    Saat kami memeriksa koneksi, kami mendeteksi sistem Google Sheets Anda mengalami error internal saat memperbarui status (penerimaan/penolakan petugas). Versi lama script Google Sheets Anda memiliki baris kode <code className="bg-amber-100 px-1 py-0.5 rounded font-mono font-bold text-rose-700">sheet.getCell(...)</code> yang menyebabkan error <code className="bg-amber-100 px-1 py-0.5 rounded font-mono font-bold text-rose-700">"TypeError: sheet.getCell is not a function"</code> di server. Akibatnya, persetujuan admin gagal disimpan secara permanen di database online.
+                    Jika status persetujuan petugas kembali menjadi menunggu tinjauan setelah dimuat ulang, pastikan versi Google Apps Script terbaru sudah diterapkan pada Spreadsheet Anda (menggantikan penggunaan lama <code className="bg-amber-100 px-1 py-0.5 rounded font-mono text-rose-700">sheet.getCell(...)</code>).
                   </p>
-                  <p className="mt-2 font-bold text-amber-950">
-                    Cara memperbaiki masalah ini secara tuntas:
-                  </p>
-                  <ol className="list-decimal list-inside space-y-1 mt-1 pl-1 font-semibold text-slate-800">
-                    <li>Klik tab menu <span className="underline cursor-pointer font-black text-indigo-700 hover:text-indigo-900" onClick={() => setActiveTab('help')}>📖 Panduan 18 Lapangan / Google Apps Script</span>.</li>
-                    <li>Masuk ke tab <b>Google Apps Script</b> di kanan atas halaman tersebut dan klik tombol <b>Salin Kode</b>.</li>
-                    <li>Buka Spreadsheet Google Sheets Anda &gt; klik menu <b>Ekstensi</b> &gt; <b>Apps Script</b>.</li>
-                    <li>Hapus seluruh kode lama yang ada di sana, tempelkan kode baru yang barusan Anda salin, lalu klik <b>Simpan</b> (ikon disket).</li>
-                    <li>Klik <b>Terapkan (Deploy)</b> di kanan atas &gt; pilih <b>Penerapan Baru (New Deployment)</b> &gt; pastikan Akses diset ke <b>"Siapa Saja / Anyone"</b>, lalu klik <b>Deploy</b>.</li>
-                    <li>Salin URL Web App yang baru dihasilkan dan ganti URL di kode aplikasi Anda jika berubah.</li>
-                  </ol>
-                  <p className="mt-2 text-[10px] text-amber-800 font-medium font-sans">
-                    💡 <i>*Catatan: Segera setelah kode Apps Script baru dipasang di Google Sheets, semua perubahan status dari Admin akan tersimpan selamanya secara instan tanpa kembali menunggu tinjauan.*</i>
+                  <p className="mt-2">
+                    Buka menu{' '}
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('help')}
+                      className="underline font-semibold text-teal-800 hover:text-teal-900 cursor-pointer"
+                    >
+                      Panduan &amp; Skrip Sheets
+                    </button>{' '}
+                    untuk menyalin skrip terbaru dan terapkan sebagai penerapan baru (akses: <strong>Anyone</strong>).
                   </p>
                 </div>
               </div>
@@ -7977,7 +7989,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                       : 'bg-slate-800 hover:bg-slate-750 text-slate-400'
                   }`}
                 >
-                  HD (~115KB)
+                  HD (~33KB)
                 </button>
               </div>
             </div>
