@@ -45,7 +45,16 @@ import {
   ArrowRight,
   X,
   Database,
-  Send
+  Send,
+  Menu,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  MoreHorizontal,
+  ArrowLeft,
+  Image as ImageIcon,
+  ChevronUp
 } from 'lucide-react';
 
 import { motion } from 'motion/react';
@@ -1472,6 +1481,14 @@ export default function App() {
   // Google Sheets integration helper state
   const [syncingRecordId, setSyncingRecordId] = useState<string | null>(null);
   const [photoFetchStatus, setPhotoFetchStatus] = useState<'idle' | 'loading' | 'legacy_script' | 'empty' | 'error'>('idle');
+  // Master-detail full-page navigation, pagination, and responsive drawer state
+  const [isDetailViewOpen, setIsDetailViewOpen] = useState(false);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showUtilityPanel, setShowUtilityPanel] = useState(false);
+  const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
+  const savedListScrollYRef = useRef<number>(0);
+  const PAGE_SIZE = 24;
 
   // Input states (Form State)
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -2276,6 +2293,8 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
 
     resetForm();
     setActiveTab('all-records');
+    setIsDetailViewOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Reset form
@@ -2980,8 +2999,8 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     setRecords(prev => prev.filter(rec => rec.id !== id));
     deleteRecordOverride(id);
     if (selectedRecordId === id) {
-      const remaining = records.filter(rec => rec.id !== id);
-      setSelectedRecordId(remaining.length > 0 ? remaining[0].id : null);
+      setSelectedRecordId(null);
+      setIsDetailViewOpen(false);
     }
     setShowDeleteConfirm(null);
   };
@@ -3825,8 +3844,34 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     }
   };
 
-  // Handle reset filters and navigate to Database tab to show all sources (Warga, Admin, Fasilitator)
-  const handleViewDatabaseKunjungan = () => {
+  // Navigation helpers for clean SPA master-detail transitions
+  const openRecordDetail = (id: string) => {
+    savedListScrollYRef.current = window.scrollY;
+    setSelectedRecordId(id);
+    setActiveTab('all-records');
+    setIsDetailViewOpen(true);
+    setMobileMenuOpen(false);
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  };
+
+  const closeRecordDetail = () => {
+    setIsDetailViewOpen(false);
+    const prevY = savedListScrollYRef.current;
+    requestAnimationFrame(() => {
+      window.scrollTo({ top: prevY, behavior: 'auto' });
+    });
+  };
+
+  const navigateToTab = (tab: typeof activeTab) => {
+    setActiveTab(tab);
+    setIsDetailViewOpen(false);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const resetAllFilters = () => {
     setSearchQuery('');
     setFilterKecamatan('');
     setFilterKelurahan('');
@@ -3841,14 +3886,37 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     setFilterBulanBerjalan(false);
     setSelectedFacilitatorFilter('all');
     setSelectedPendataFilter('all');
-    
-    setActiveTab('all-records');
-    
-    // Auto select the first record to display the details on the right
-    if (records && records.length > 0) {
-      setSelectedRecordId(records[0].id);
-    }
+    setCurrentPage(1);
   };
+
+  // Handle reset filters and navigate to Database tab to show all sources (Warga, Admin, Fasilitator)
+  const handleViewDatabaseKunjungan = () => {
+    resetAllFilters();
+    setActiveTab('all-records');
+    setIsDetailViewOpen(false);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Reset pagination to page 1 when search or filter values change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    searchQuery,
+    filterKecamatan,
+    filterKelurahan,
+    filterStatus,
+    filterKunjungan,
+    filterStartMonth,
+    filterStartYear,
+    filterEndMonth,
+    filterEndYear,
+    filterVerifStartDate,
+    filterVerifEndDate,
+    filterBulanBerjalan,
+    selectedFacilitatorFilter,
+    selectedPendataFilter
+  ]);
 
   // Formatted client slip generation
   const handlePrintSlip = () => {
@@ -4797,7 +4865,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col font-sans select-none antialiased">
+    <div className="min-h-screen app-canvas-bg text-slate-900 flex flex-col font-sans select-none antialiased">
       
       {isStorageExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-6 py-2.5 flex items-center justify-between gap-4 z-50">
@@ -4818,11 +4886,21 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
       )}
 
       {/* UNIFIED INSTITUTIONAL TOP BAR */}
-      <header className="h-16 bg-white border-b border-slate-200 sticky top-0 z-30 shrink-0">
-        <div className="max-w-[1600px] mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-4">
-          {/* Left: Civic Crest & Brand */}
-          <div className="flex items-center gap-3 min-w-0 shrink-0">
-            <div className="w-9 h-9 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-center p-1 shrink-0">
+      <header className="h-14 lg:h-16 bg-gradient-to-r from-[#0c213d] via-[#11365c] to-[#0d6266] text-white border-b border-white/15 shadow-md sticky top-0 z-30 shrink-0">
+        <div className="max-w-[1600px] mx-auto h-full px-3.5 sm:px-5 lg:px-6 flex items-center justify-between gap-3">
+          {/* Left: Hamburger (mobile) + Civic Crest & Brand */}
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 shrink-0">
+            {userRole !== 'warga' && (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                className="lg:hidden min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl border border-white/20 bg-white/10 hover:bg-white/20 text-white cursor-pointer shrink-0 transition-colors"
+                aria-label="Buka menu navigasi"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+            )}
+            <div className="w-8 h-8 sm:w-9 sm:h-9 bg-white/95 border border-white/40 rounded-xl flex items-center justify-center p-1 shrink-0 shadow-xs">
               <img
                 src="https://upload.wikimedia.org/wikipedia/commons/9/90/LOGO_KOTA_TANJUNG_BALAI.png"
                 alt="Logo Kota Tanjungbalai"
@@ -4831,30 +4909,30 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
               />
             </div>
             <div className="min-w-0">
-              <h1 className="text-[15px] font-bold leading-none text-slate-900 tracking-tight whitespace-nowrap">
+              <h1 className="text-sm sm:text-[15px] font-bold leading-none text-white tracking-tight whitespace-nowrap">
                 STEMPEL KITO
               </h1>
-              <p className="text-[11px] text-slate-500 leading-none mt-1 whitespace-nowrap hidden sm:block">
+              <p className="text-[11px] text-teal-100/90 leading-none mt-1 whitespace-nowrap hidden sm:block">
                 Dinas Sosial Kota Tanjungbalai
               </p>
             </div>
           </div>
 
-          {/* Center: Clean Segmented Role Switcher */}
+          {/* Center: Clean Segmented Role Switcher (Desktop) */}
           <nav
             aria-label="Pilih Peran Pengguna"
-            className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200/80 overflow-x-auto max-w-full shrink-0"
+            className="hidden lg:flex items-center bg-white/12 backdrop-blur-xs p-1 rounded-xl border border-white/15 shrink-0"
           >
             <button
               type="button"
               onClick={() => {
                 setUserRole('admin');
-                setActiveTab('all-records');
+                navigateToTab('all-records');
               }}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 userRole === 'admin'
-                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
-                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+                  ? 'bg-white text-[#0f2440] shadow-xs'
+                  : 'text-teal-50/90 hover:text-white hover:bg-white/10'
               }`}
             >
               <Shield className="w-3.5 h-3.5 shrink-0" />
@@ -4865,12 +4943,12 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
               type="button"
               onClick={() => {
                 setUserRole('facilitator');
-                setActiveTab('all-records');
+                navigateToTab('all-records');
               }}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 userRole === 'facilitator'
-                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
-                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+                  ? 'bg-white text-[#0f2440] shadow-xs'
+                  : 'text-teal-50/90 hover:text-white hover:bg-white/10'
               }`}
             >
               <Users className="w-3.5 h-3.5 shrink-0" />
@@ -4881,11 +4959,13 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
               type="button"
               onClick={() => {
                 setUserRole('warga');
+                setIsDetailViewOpen(false);
+                setMobileMenuOpen(false);
               }}
-              className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+              className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-all flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
                 userRole === 'warga'
-                  ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
-                  : 'text-slate-600 hover:text-slate-900 border border-transparent'
+                  ? 'bg-emerald-400 text-[#0c213d] shadow-xs'
+                  : 'text-teal-50/90 hover:text-white hover:bg-white/10'
               }`}
             >
               <Home className="w-3.5 h-3.5 shrink-0" />
@@ -4894,34 +4974,34 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
           </nav>
 
           {/* Right: Sync Action & User Context */}
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => refreshFromCloud(true)}
               disabled={cloudLoading}
-              className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl border border-white/25 bg-white/12 hover:bg-white/20 text-xs font-semibold text-white transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
               title="Sinkronkan data terbaru dari Google Sheets"
             >
-              <RefreshCw className={`w-3.5 h-3.5 text-teal-700 ${cloudLoading ? 'animate-spin' : ''}`} />
-              <span>{cloudLoading ? 'Menyinkronkan...' : 'Sinkron'}</span>
+              <RefreshCw className={`w-3.5 h-3.5 text-teal-200 ${cloudLoading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">{cloudLoading ? 'Sinkron...' : 'Sinkron'}</span>
               {lastCloudSync && !cloudLoading && (
-                <span className="text-[11px] text-slate-400 tabular-nums border-l border-slate-200 pl-2 ml-0.5">
+                <span className="hidden xl:inline text-[11px] font-medium text-teal-100/80 tabular-nums border-l border-white/20 pl-2 ml-0.5">
                   {lastCloudSync}
                 </span>
               )}
             </button>
 
-            <div className="hidden lg:block w-px h-6 bg-slate-200" />
+            <div className="hidden lg:block w-px h-6 bg-white/20 mx-0.5" />
 
             <div className="hidden xl:block text-right">
-              <p className="text-xs font-semibold text-slate-800 leading-none whitespace-nowrap">
+              <p className="text-xs font-semibold text-white leading-none whitespace-nowrap">
                 {userRole === 'admin'
                   ? 'Administrator Dinsos'
                   : userRole === 'facilitator'
-                  ? 'Petugas Fasilitator'
+                  ? (session?.name || 'Petugas Fasilitator')
                   : 'Layanan Mandiri Warga'}
               </p>
-              <p className="text-[11px] text-slate-500 mt-1 leading-none whitespace-nowrap">
+              <p className="text-[11px] text-teal-100/85 mt-1 leading-none whitespace-nowrap">
                 {userRole === 'admin'
                   ? 'Pengelola Data SLRT'
                   : userRole === 'facilitator'
@@ -4930,7 +5010,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
               </p>
             </div>
 
-            <div className="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-semibold text-[11px] shrink-0">
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-teal-400/25 border border-teal-200/40 text-white flex items-center justify-center font-bold text-xs shrink-0">
               {userRole === 'admin' ? 'AD' : userRole === 'facilitator' ? 'FL' : 'WR'}
             </div>
 
@@ -4944,63 +5024,45 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                   setAuthPassword('');
                   setAuthUsername('');
                   setActiveTab('all-records');
+                  setIsDetailViewOpen(false);
                 }}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 text-slate-600 text-xs font-medium rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                className="hidden sm:inline-flex min-h-[38px] items-center gap-1.5 px-3 py-1.5 border border-white/25 bg-white/10 hover:bg-rose-500/85 hover:border-rose-300/60 text-white text-xs font-semibold rounded-xl cursor-pointer transition-colors whitespace-nowrap shrink-0"
                 title="Keluar Sesi"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Keluar</span>
+                <span className="hidden md:inline">Keluar</span>
               </button>
             )}
           </div>
         </div>
       </header>
 
-      {/* INLINE OPERATIONAL SUMMARY STRIP */}
-      <section className="bg-white border-b border-slate-200 shrink-0">
-        <div className="max-w-[1600px] mx-auto px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2 text-xs">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 text-slate-600">
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-slate-500">Total Klien</span>
-              <span className="font-semibold text-slate-900 tabular-nums">{records.length.toLocaleString('id-ID')}</span>
-            </div>
-            <span className="text-slate-300 hidden sm:inline">·</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-slate-500">Terverifikasi</span>
-              <span className="font-semibold text-emerald-700 tabular-nums">
-                {records.filter(r => r.statusKunjungan === 'Sudah Dikunjungi').length.toLocaleString('id-ID')}
-              </span>
-            </div>
-            <span className="text-slate-300 hidden sm:inline">·</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-slate-500">Menunggu Kunjungan</span>
-              <span className="font-semibold text-amber-700 tabular-nums">
-                {records.filter(r => r.statusKunjungan !== 'Sudah Dikunjungi').length.toLocaleString('id-ID')}
-              </span>
-            </div>
-            <span className="text-slate-300 hidden sm:inline">·</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-slate-500">Petugas Aktif</span>
-              <span className="font-semibold text-slate-900 tabular-nums">
-                {Array.from(new Set(records.map(r => r.namaFasilitator).filter(Boolean))).length.toLocaleString('id-ID')}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3 text-[11px] text-slate-500">
-            <span>{unsyncedCount > 0 ? `${unsyncedCount} perubahan belum tersinkron` : 'Sinkron dengan Google Sheets'}</span>
-            <span className="text-slate-300 hidden md:inline">·</span>
-            <button
-              type="button"
-              onClick={toggleAutoSync}
-              className="hidden md:inline-flex items-center gap-1 text-slate-600 hover:text-teal-700 font-medium cursor-pointer transition-colors"
-              title="Aktifkan/Matikan sinkronisasi otomatis setiap 5 menit"
-            >
-              Auto-Sync: <span className={autoSyncEnabled ? 'text-teal-700 font-semibold' : 'text-slate-400'}>{autoSyncEnabled ? 'Aktif (5 mnt)' : 'Mati'}</span>
-            </button>
+      {/* MOBILE ROLE QUICK BAR FOR PORTAL WARGA */}
+      {userRole === 'warga' && (
+        <div className="lg:hidden bg-white border-b border-slate-200 px-3.5 py-2 flex items-center justify-center">
+          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200/80 w-full max-w-md">
+            {[
+              { role: 'admin' as const, label: 'Admin' },
+              { role: 'facilitator' as const, label: 'Fasilitator' },
+              { role: 'warga' as const, label: 'Portal Warga' }
+            ].map(item => (
+              <button
+                key={item.role}
+                type="button"
+                onClick={() => {
+                  setUserRole(item.role);
+                  if (item.role !== 'warga') navigateToTab('all-records');
+                }}
+                className={`flex-1 py-1.5 text-xs font-semibold rounded-lg transition-colors cursor-pointer whitespace-nowrap ${
+                  userRole === item.role ? 'bg-[#0f2440] text-white' : 'text-slate-600'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
           </div>
         </div>
-      </section>
+      )}
 
       {/* MAIN CONTAINER */}
       {userRole === 'warga' ? (
@@ -5975,117 +6037,111 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
           </div>
         </main>
       ) : (
-        <main className="flex-1 p-4 md:p-6 grid grid-cols-12 gap-6 overflow-hidden">
+        <main className="flex-1 max-w-[1600px] w-full mx-auto px-3.5 sm:px-5 lg:px-6 py-4 sm:py-6 pb-20 lg:pb-8 flex flex-col lg:flex-row gap-6 items-start">
         
-        {/* SIDEBAR NAVIGATION & LIST */}
-        <section className="col-span-12 lg:col-span-3 flex flex-col gap-5 self-start h-full">
-          
-          {/* Primary Sidebar Navigation */}
-          <nav aria-label="Menu Utama" className="bg-white rounded-2xl border border-slate-200 p-3 flex flex-col gap-0.5 shrink-0">
-            <h4 className="text-[11px] font-semibold text-slate-500 px-3 pt-1 pb-2">Menu Utama</h4>
+        {/* DESKTOP DEDICATED SIDEBAR NAVIGATION */}
+        <aside className="hidden lg:flex lg:w-[252px] shrink-0 flex-col gap-4 sticky top-[88px] self-start">
+          <nav aria-label="Menu Utama" className="bg-white rounded-2xl border border-slate-200 shadow-xs p-3 flex flex-col gap-1">
+            <div className="px-3 pt-1.5 pb-2">
+              <p className="text-[11px] font-semibold text-slate-400">Navigasi Utama</p>
+            </div>
             
             <button
               type="button"
-              onClick={handleViewDatabaseKunjungan}
-              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
+              onClick={() => navigateToTab('all-records')}
+              className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-between cursor-pointer ${
                 activeTab === 'all-records'
-                  ? 'bg-slate-900 text-white font-semibold'
+                  ? 'bg-[#0f2440] text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span className="flex items-center gap-2.5">
+              <span className="flex items-center gap-2.5 min-w-0">
                 <Database className={`w-4 h-4 shrink-0 ${activeTab === 'all-records' ? 'text-teal-300' : 'text-slate-400'}`} />
-                <span>Database Kunjungan</span>
+                <span className="truncate">Database Kunjungan</span>
               </span>
-              <span className={`text-[11px] tabular-nums ${activeTab === 'all-records' ? 'text-slate-300' : 'text-slate-500'}`}>
+              <span className={`text-[11px] tabular-nums shrink-0 ${activeTab === 'all-records' ? 'text-teal-200' : 'text-slate-400'}`}>
                 {records.length.toLocaleString('id-ID')}
               </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('dashboard-summary')}
+              onClick={() => navigateToTab('dashboard-summary')}
               id="dashboard-tab-trigger"
-              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
+              className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-2.5 cursor-pointer ${
                 activeTab === 'dashboard-summary'
-                  ? 'bg-slate-900 text-white font-semibold'
+                  ? 'bg-[#0f2440] text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span className="flex items-center gap-2.5">
-                <BarChart3 className={`w-4 h-4 shrink-0 ${activeTab === 'dashboard-summary' ? 'text-teal-300' : 'text-slate-400'}`} />
-                <span>Ringkasan Statistik</span>
-              </span>
+              <BarChart3 className={`w-4 h-4 shrink-0 ${activeTab === 'dashboard-summary' ? 'text-teal-300' : 'text-slate-400'}`} />
+              <span className="truncate">Ringkasan Statistik</span>
             </button>
 
             <button
               type="button"
-              onClick={() => { resetForm(); setActiveTab('add-record'); }}
-              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
+              onClick={() => { resetForm(); navigateToTab('add-record'); }}
+              className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-between cursor-pointer ${
                 activeTab === 'add-record' && !editingId
-                  ? 'bg-slate-900 text-white font-semibold'
+                  ? 'bg-[#0f2440] text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span className="flex items-center gap-2.5">
+              <span className="flex items-center gap-2.5 min-w-0">
                 <Plus className={`w-4 h-4 shrink-0 ${activeTab === 'add-record' && !editingId ? 'text-teal-300' : 'text-slate-400'}`} />
-                <span>Input Kunjungan Baru</span>
+                <span className="truncate">Input Kunjungan Baru</span>
               </span>
               {editingId && (
-                <span className="text-[11px] font-semibold text-amber-600">
-                  Menyunting
-                </span>
+                <span className="text-[11px] font-semibold text-amber-500 shrink-0">Edit</span>
               )}
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('smart-parser')}
-              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
+              onClick={() => navigateToTab('smart-parser')}
+              className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-2.5 cursor-pointer ${
                 activeTab === 'smart-parser'
-                  ? 'bg-slate-900 text-white font-semibold'
+                  ? 'bg-[#0f2440] text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
-              <span className="flex items-center gap-2.5">
-                <Wand2 className={`w-4 h-4 shrink-0 ${activeTab === 'smart-parser' ? 'text-teal-300' : 'text-slate-400'}`} />
-                <span>Parser WhatsApp</span>
-              </span>
+              <Wand2 className={`w-4 h-4 shrink-0 ${activeTab === 'smart-parser' ? 'text-teal-300' : 'text-slate-400'}`} />
+              <span className="truncate">Parser WhatsApp</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('help')}
-              className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center gap-2.5 cursor-pointer ${
+              onClick={() => navigateToTab('help')}
+              className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-2.5 cursor-pointer ${
                 activeTab === 'help'
-                  ? 'bg-slate-900 text-white font-semibold'
+                  ? 'bg-[#0f2440] text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
               }`}
             >
               <BookOpen className={`w-4 h-4 shrink-0 ${activeTab === 'help' ? 'text-teal-300' : 'text-slate-400'}`} />
-              <span>Panduan &amp; Skrip Sheets</span>
+              <span className="truncate">Panduan &amp; Skrip Sheets</span>
             </button>
 
             {userRole === 'admin' && (
               <button
                 type="button"
-                onClick={() => setActiveTab('facilitators')}
-                className={`w-full text-left px-3 py-2 rounded-lg text-xs font-medium transition-colors flex items-center justify-between cursor-pointer ${
+                onClick={() => navigateToTab('facilitators')}
+                className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-semibold transition-all flex items-center justify-between cursor-pointer ${
                   activeTab === 'facilitators'
-                    ? 'bg-slate-900 text-white font-semibold'
+                    ? 'bg-[#0f2440] text-white shadow-xs'
                     : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900'
                 }`}
               >
-                <span className="flex items-center gap-2.5">
+                <span className="flex items-center gap-2.5 min-w-0">
                   <Users className={`w-4 h-4 shrink-0 ${activeTab === 'facilitators' ? 'text-teal-300' : 'text-slate-400'}`} />
-                  <span>Verifikasi Petugas</span>
+                  <span className="truncate">Verifikasi Petugas</span>
                 </span>
                 {facilitators.filter(f => f.status === 'PENDING_APPROVAL').length > 0 ? (
-                  <span className="text-[11px] font-semibold text-rose-600 tabular-nums">
-                    {facilitators.filter(f => f.status === 'PENDING_APPROVAL').length} menunggu
+                  <span className="text-[11px] font-bold text-amber-600 tabular-nums shrink-0">
+                    {facilitators.filter(f => f.status === 'PENDING_APPROVAL').length}
                   </span>
                 ) : (
-                  <span className={`text-[11px] tabular-nums ${activeTab === 'facilitators' ? 'text-slate-300' : 'text-slate-500'}`}>
+                  <span className={`text-[11px] tabular-nums shrink-0 ${activeTab === 'facilitators' ? 'text-teal-200' : 'text-slate-400'}`}>
                     {facilitators.length}
                   </span>
                 )}
@@ -6093,645 +6149,64 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
             )}
           </nav>
 
-          {/* ACTIVE RECORD SELECTOR & FILTERS (Only visible and useful on database screen) */}
-          {activeTab === 'all-records' && (
-            <div className="bg-white rounded-2xl border border-slate-200 flex flex-col overflow-hidden h-[880px] lg:h-[820px]">
-              
-              {/* Filter Headline */}
-              <div className="p-3.5 border-b border-slate-200 bg-slate-50/70 flex flex-col gap-2.5 shrink-0">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-semibold text-xs text-slate-900">Daftar Antrian Klien</h2>
-                  <span className="text-xs text-slate-500 tabular-nums font-medium">
-                    {filteredRecords.length.toLocaleString('id-ID')} data
-                  </span>
-                </div>
-
-                {/* compact search entries */}
-                <div className="relative">
-                  <Search className="absolute left-2.5 top-2.5 w-3.5 h-3.5 text-slate-400" />
-                  <input
-                    type="text"
-                    placeholder="Cari nama klien..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="w-full bg-white border border-slate-200 text-xs py-2 pl-8 pr-3 rounded-lg placeholder-slate-400 focus:outline-none focus:border-indigo-500 text-slate-800 transition-all cursor-pointer"
-                  />
-                </div>
-
-                {/* mini filters selectors */}
-                <div className="grid grid-cols-2 gap-2">
-                  <select
-                    value={filterKecamatan}
-                    onChange={(e) => { setFilterKecamatan(e.target.value); setFilterKelurahan(''); }}
-                    className="bg-white border border-slate-200 rounded-lg text-[10px] p-1.5 focus:border-indigo-500 text-slate-755 outline-none"
-                  >
-                    <option value="">Kecamatan (Semua)</option>
-                    {Object.keys(TANJUNGBALAI_LOCATIONS).map(k => (
-                      <option key={k} value={k}>{k}</option>
-                    ))}
-                  </select>
-                  <select
-                    value={filterKelurahan}
-                    onChange={(e) => setFilterKelurahan(e.target.value)}
-                    className="bg-white border border-slate-200 rounded-lg text-[10px] p-1.5 focus:border-indigo-500 text-slate-755 outline-none font-bold cursor-pointer"
-                  >
-                    <option value="">Kelurahan (Semua)</option>
-                    {filterKecamatan ? (
-                      TANJUNGBALAI_LOCATIONS[filterKecamatan as keyof typeof TANJUNGBALAI_LOCATIONS]?.map(k => (
-                        <option key={k} value={k}>{k}</option>
-                      ))
-                    ) : (
-                      Array.from(new Set(Object.values(TANJUNGBALAI_LOCATIONS).flat())).map(k => (
-                        <option key={k} value={k}>{k}</option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                {/* filter by visitation status */}
-                <div>
-                  <select
-                    value={filterKunjungan}
-                    onChange={(e) => setFilterKunjungan(e.target.value)}
-                    className="w-full bg-white border border-slate-200 rounded-lg text-xs p-1.5 focus:border-teal-700 outline-none font-medium text-slate-700"
-                  >
-                    <option value="">Status Kunjungan (Semua)</option>
-                    <option value="Belum Dikunjungi">Belum Dikunjungi</option>
-                    <option value="Sudah Dikunjungi">Sudah Dikunjungi</option>
-                    <option value="Perlu Verifikasi Ulang">Perlu Verifikasi Ulang</option>
-                  </select>
-                </div>
-
-                {/* Advanced Filters Toggle Button */}
-                <button
-                  type="button"
-                  onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
-                  className={`w-full py-2 px-3 border rounded-lg text-xs font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer ${
-                    showAdvancedFilters
-                      ? 'bg-slate-900 text-white border-slate-900'
-                      : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>{showAdvancedFilters ? 'Tutup Filter Lanjutan' : 'Filter Lanjutan & Periode'}</span>
-                </button>
-
-                {showAdvancedFilters && (
-                  <>
-                <div>
-                  <span className="text-[9px] font-black text-slate-500 block mb-1 uppercase tracking-wider">Fasilitator Lapangan :</span>
-                  <select
-                    value={selectedFacilitatorFilter}
-                    onChange={(e) => setSelectedFacilitatorFilter(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg text-[10px] p-1.5 focus:border-indigo-500 text-slate-700 outline-none font-semibold hover:border-slate-300 transition-colors"
-                  >
-                    <option value="all">Semua Fasilitator Lapangan</option>
-                    {facilitators.filter(f => f.status === 'APPROVED').map(f => (
-                      <option key={f.id} value={f.name}>{f.name}</option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* filter by pendata / verifier */}
-                <div>
-                  <span className="text-[9px] font-black text-slate-500 block mb-1 uppercase tracking-wider">Nama Pendata (Verifier) :</span>
-                  <select
-                    value={selectedPendataFilter}
-                    onChange={(e) => setSelectedPendataFilter(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-lg text-[10px] p-1.5 focus:border-indigo-500 text-slate-700 outline-none font-semibold hover:border-slate-300 transition-colors"
-                  >
-                    <option value="all">Semua Petugas Pendata (Verifier)</option>
-                    {facilitators.filter(f => f.status === 'APPROVED').map(f => (
-                      <option key={f.id} value={f.name}>{f.name}</option>
-                    ))}
-                    <option value="Admin Dinsos">Admin Dinsos</option>
-                  </select>
-                </div>
-
-                {/* filter by month & year range */}
-                <div className="border-t border-slate-200/65 pt-2 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[9px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                      <Calendar className="w-3 h-3 text-indigo-500" /> RENTANG BULAN &amp; TAHUN
-                    </span>
-                    {(filterStartMonth || filterStartYear || filterEndMonth || filterEndYear) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFilterStartMonth('');
-                          setFilterStartYear('');
-                          setFilterEndMonth('');
-                          setFilterEndYear('');
-                        }}
-                        className="text-[9px] font-black text-rose-600 hover:text-rose-800 uppercase tracking-widest cursor-pointer hover:underline"
-                      >
-                        Reset
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-1">
-                      <span className="text-[8px] font-black text-slate-400 uppercase tracking-wide">Mulai Periode:</span>
-                      <div className="grid grid-cols-2 gap-1">
-                        <select
-                          value={filterStartMonth}
-                          onChange={(e) => setFilterStartMonth(e.target.value)}
-                          className="bg-white border border-slate-200 rounded-md text-[9px] p-1 text-slate-700 focus:border-indigo-500 outline-none font-medium cursor-pointer"
-                        >
-                          <option value="">Bulan</option>
-                          <option value="1">Jan</option>
-                          <option value="2">Feb</option>
-                          <option value="3">Mar</option>
-                          <option value="4">Apr</option>
-                          <option value="5">Mei</option>
-                          <option value="6">Jun</option>
-                          <option value="7">Jul</option>
-                          <option value="8">Agu</option>
-                          <option value="9">Sep</option>
-                          <option value="10">Okt</option>
-                          <option value="11">Nov</option>
-                          <option value="12">Des</option>
-                        </select>
-                        <select
-                          value={filterStartYear}
-                          onChange={(e) => setFilterStartYear(e.target.value)}
-                          className="bg-white border border-slate-200 rounded-md text-[9px] p-1 text-slate-700 focus:border-indigo-500 outline-none font-semibold cursor-pointer"
-                        >
-                          <option value="">Tahun</option>
-                          <option value="2024">2024</option>
-                          <option value="2025">2025</option>
-                          <option value="2026">2026</option>
-                          <option value="2027">2027</option>
-                          <option value="2028">2028</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col gap-1">
-                      <span className="text-[8px] font-black text-slate-400 uppercase tracking-wide">Akhir Periode:</span>
-                      <div className="grid grid-cols-2 gap-1">
-                        <select
-                          value={filterEndMonth}
-                          onChange={(e) => setFilterEndMonth(e.target.value)}
-                          className="bg-white border border-slate-200 rounded-md text-[9px] p-1 text-slate-700 focus:border-indigo-500 outline-none font-medium cursor-pointer"
-                        >
-                          <option value="">Bulan</option>
-                          <option value="1">Jan</option>
-                          <option value="2">Feb</option>
-                          <option value="3">Mar</option>
-                          <option value="4">Apr</option>
-                          <option value="5">Mei</option>
-                          <option value="6">Jun</option>
-                          <option value="7">Jul</option>
-                          <option value="8">Agu</option>
-                          <option value="9">Sep</option>
-                          <option value="10">Okt</option>
-                          <option value="11">Nov</option>
-                          <option value="12">Des</option>
-                        </select>
-                        <select
-                          value={filterEndYear}
-                          onChange={(e) => setFilterEndYear(e.target.value)}
-                          className="bg-white border border-slate-200 rounded-md text-[9px] p-1 text-slate-700 focus:border-indigo-500 outline-none font-semibold cursor-pointer"
-                        >
-                          <option value="">Tahun</option>
-                          <option value="2024">2024</option>
-                          <option value="2025">2025</option>
-                          <option value="2026">2026</option>
-                          <option value="2027">2027</option>
-                          <option value="2028">2028</option>
-                        </select>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* filter by verification date range */}
-                <div className="border-t border-slate-200/65 pt-2 flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[9px] font-extrabold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
-                      <Calendar className="w-3 h-3 text-emerald-600" /> RENTANG TANGGAL VERIFIKASI
-                    </span>
-                    {(filterVerifStartDate || filterVerifEndDate) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFilterVerifStartDate('');
-                          setFilterVerifEndDate('');
-                        }}
-                        className="text-[9px] font-black text-rose-600 hover:text-rose-800 uppercase tracking-widest cursor-pointer hover:underline"
-                      >
-                        Reset
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[7.5px] font-black text-slate-400 uppercase tracking-wide">Mulai Verifikasi:</span>
-                      <input
-                        type="date"
-                        value={filterVerifStartDate}
-                        onChange={(e) => setFilterVerifStartDate(e.target.value)}
-                        className="bg-white border border-slate-200 rounded-md text-[9px] p-1 text-slate-700 focus:border-indigo-500 outline-none font-medium cursor-pointer"
-                      />
-                    </div>
-
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-[7.5px] font-black text-slate-400 uppercase tracking-wide">Sampai Verifikasi:</span>
-                      <input
-                        type="date"
-                        value={filterVerifEndDate}
-                        onChange={(e) => setFilterVerifEndDate(e.target.value)}
-                        className="bg-white border border-slate-200 rounded-md text-[9px] p-1 text-slate-700 focus:border-indigo-500 outline-none font-medium cursor-pointer"
-                      />
-                    </div>
-                  </div>
-                </div>
-                </>
-              )}
-              </div>
-
-              {/* INTERACTIVE HUD: PER KELURAHAN COVERS */}
-              {showAdvancedFilters && (
-                <div className="bg-slate-50 border-y border-slate-200 p-3.5 flex flex-col gap-2 shrink-0">
-                <div className="flex items-center justify-between flex-wrap gap-1">
-                  <span className="text-[11px] font-semibold text-slate-800">
-                    Saring Cepat per Kelurahan
-                  </span>
-                  
-                  {filterKelurahan && (
-                    <button
-                      type="button"
-                      onClick={() => setFilterKelurahan('')}
-                      className="text-[11px] font-medium text-teal-700 hover:underline cursor-pointer"
-                    >
-                      Reset
-                    </button>
-                  )}
-                </div>
-
-                <p className="text-[9px] text-slate-450 leading-normal italic font-sans font-medium">
-                  Klik nama Kelurahan di bawah untuk menyaring berkas rujukan secara cepat:
-                </p>
-
-                {/* Grid of Kelurahan Chips */}
-                {Object.keys(kelurahanStats).length === 0 ? (
-                  <div className="text-center p-2 text-slate-400 text-[9px] italic bg-white rounded-lg border border-slate-150 font-sans font-medium">
-                    Belum ada data rujukan masuk dalam database.
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-1.5 max-h-[145px] overflow-y-auto pr-0.5">
-                    {(Object.entries(kelurahanStats) as [string, { total: number; visited: number; unvisited: number }][])
-                      .map(([kelName, stats]) => {
-                        const isKelActive = filterKelurahan.toLowerCase() === kelName.toLowerCase();
-                        return (
-                          <button
-                            key={kelName}
-                            type="button"
-                            onClick={() => {
-                              if (isKelActive) {
-                                  setFilterKelurahan('');
-                              } else {
-                                  setFilterKelurahan(kelName);
-                              }
-                            }}
-                            className={`p-1.5 rounded-lg border text-left flex flex-col justify-between transition-all cursor-pointer ${
-                              isKelActive 
-                                ? 'bg-indigo-50 border-indigo-400 ring-1 ring-indigo-400 text-indigo-950 shadow-2xs' 
-                                : 'bg-white hover:bg-slate-100 border-slate-200 text-slate-700'
-                            }`}
-                          >
-                            <span className="text-[9.5px] font-black truncate block w-full text-slate-800 font-display">
-                              Kel. {kelName}
-                            </span>
-                            <div className="flex items-center justify-between mt-1 w-full text-[8.5px] font-mono leading-none">
-                              <span className="text-slate-450">Berkas:</span>
-                              <span className="font-black text-slate-800">{stats.total}</span>
-                            </div>
-                            <div className="flex items-center justify-between mt-0.5 w-full text-[8px] font-bold text-teal-600 leading-none">
-                              <span>Selesai:</span>
-                              <span>{stats.visited} / {stats.total}</span>
-                            </div>
-                          </button>
-                        );
-                      })}
-                  </div>
-                )}
-                </div>
-              )}
-
-              {/* Sidebar list visitors queue */}
-              <div className="flex-1 overflow-y-auto">
-                {cloudLoading ? (
-                  <SidebarListSkeleton />
-                ) : (
-                  <div className="divide-y divide-slate-100">
-                    {filteredRecords.length === 0 ? (
-                      <div className="p-8 text-center text-slate-400 text-xs">
-                        Tidak ada kunjungan cocok filter
-                      </div>
-                    ) : (
-                    <>
-                    {filteredRecords.slice(0, visibleListLimit).map((rec) => {
-                      const isSelected = selectedRecordId === rec.id;
-                      const statusVal = rec.status || 'Miskin';
-                      return (
-                        <div
-                          key={rec.id}
-                          onClick={() => setSelectedRecordId(rec.id)}
-                          className={`px-3.5 py-3 cursor-pointer transition-colors relative group ${
-                            isSelected
-                              ? 'bg-teal-50/70'
-                              : 'hover:bg-slate-50'
-                          }`}
-                        >
-                          <div className="flex justify-between items-start gap-2">
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold text-slate-900 truncate flex items-center gap-1.5">
-                                <span className={`truncate ${isSelected ? 'text-teal-900' : 'text-slate-900'}`}>
-                                  {rec.namaKlien || '-'}
-                                </span>
-                                {rec.isHighPriority && (
-                                  <span className="text-[10px] font-semibold text-rose-700 shrink-0">
-                                    · Prioritas
-                                  </span>
-                                )}
-                              </p>
-                              <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                                {rec.kelurahan || '-'} · {rec.kecamatan || '-'}
-                              </p>
-                              <div className="flex items-center gap-2 mt-1.5 text-[11px]">
-                                <span className={`font-medium ${
-                                  rec.statusKunjungan === 'Sudah Dikunjungi'
-                                    ? 'text-emerald-700'
-                                    : rec.statusKunjungan === 'Perlu Verifikasi Ulang'
-                                      ? 'text-amber-700'
-                                      : 'text-slate-500'
-                                }`}>
-                                  {rec.statusKunjungan === 'Sudah Dikunjungi' ? 'Terverifikasi' : rec.statusKunjungan === 'Perlu Verifikasi Ulang' ? 'Verifikasi ulang' : 'Belum dikunjungi'}
-                                </span>
-                                <span className="text-slate-300">·</span>
-                                <span className="text-slate-500 truncate">{statusVal}</span>
-                              </div>
-                            </div>
-                            
-                            <div className="flex gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                              <button
-                                type="button"
-                                onClick={(e) => { e.stopPropagation(); handleEditRecordSetup(rec); }}
-                                className="p-1.5 hover:bg-slate-200/70 text-slate-500 hover:text-slate-900 rounded-md cursor-pointer"
-                                title="Ubah data"
-                              >
-                                <Edit className="w-3.5 h-3.5" />
-                              </button>
-                              {userRole === 'admin' && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => { e.stopPropagation(); setShowDeleteConfirm(rec.id); }}
-                                  className="p-1.5 hover:bg-rose-100 text-slate-500 hover:text-rose-700 rounded-md cursor-pointer"
-                                  title="Hapus data"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {filteredRecords.length > visibleListLimit && (
-                      <div className="p-3 bg-slate-50 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setVisibleListLimit(prev => prev + 50)}
-                          className="w-full py-2 px-3 bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 rounded-lg text-xs font-medium transition-colors cursor-pointer tabular-nums"
-                        >
-                          Tampilkan 50 Data Berikutnya ({filteredRecords.length - visibleListLimit} tersisa)
-                        </button>
-                      </div>
-                    )}
-                    </>
-                  )}
-                  </div>
-                )}
-              </div>
-
-              {/* Sidebar trigger to add new */}
-              <div className="p-3 border-t border-slate-200 bg-slate-50/60">
-                <button
-                  type="button"
-                  onClick={() => { resetForm(); setActiveTab('add-record'); }}
-                  className="w-full py-2.5 bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Tambah Data Baru</span>
-                </button>
-              </div>
+          {/* Compact Cloud Sync Status Card */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-800">Status Cloud</span>
+              <span className={`font-semibold text-[11px] ${unsyncedCount > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
+                {unsyncedCount > 0 ? `${unsyncedCount} luring` : 'Tersinkron'}
+              </span>
             </div>
-          )}
-
-          {/* EXPORT & SYNC UTILITY PANEL */}
-          <div className="bg-white border border-slate-200 p-4 rounded-2xl flex flex-col gap-3 shrink-0">
-            <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-2 border-b border-slate-100 pb-2.5">
-              <Download className="w-4 h-4 text-teal-700" />
-              Ekspor &amp; Sinkronisasi
-            </h4>
-
-            <div className="text-xs text-slate-600 flex flex-col gap-1.5">
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Fasilitator</span>
-                <span className="font-medium text-slate-800 truncate">{selectedFacilitatorFilter === 'all' ? 'Semua' : selectedFacilitatorFilter}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Pendata</span>
-                <span className="font-medium text-slate-800 truncate">{selectedPendataFilter === 'all' ? 'Semua' : selectedPendataFilter}</span>
-              </div>
-              <div className="flex justify-between gap-2">
-                <span className="text-slate-500">Status</span>
-                <span className="font-medium text-slate-800 truncate">{filterKunjungan || 'Semua'}</span>
-              </div>
-              <div className="flex justify-between gap-2 pt-1.5 mt-0.5 border-t border-slate-100">
-                <span className="text-slate-600 font-medium">Siap diekspor</span>
-                <span className="font-semibold text-teal-700 tabular-nums">{filteredRecords.length.toLocaleString('id-ID')} data</span>
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
+            <p className="text-[11px] text-slate-500 leading-relaxed">
+              {lastCloudSync ? `Terakhir diperbarui pukul ${lastCloudSync}` : 'Terhubung ke Google Sheets SLRT'}
+            </p>
+            <button
+              type="button"
+              onClick={toggleAutoSync}
+              className="w-full py-2 px-3 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 flex items-center justify-between cursor-pointer transition-colors"
+            >
+              <span>Auto-Sync 5 mnt</span>
+              <span className={autoSyncEnabled ? 'text-teal-700' : 'text-slate-400'}>
+                {autoSyncEnabled ? 'Aktif' : 'Mati'}
+              </span>
+            </button>
+            {unsyncedCount > 0 && (
               <button
                 type="button"
-                onClick={() => handleAdvancedExport('xlsx')}
-                className="w-full bg-teal-700 hover:bg-teal-800 text-white py-2 px-3 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                title="Unduh data terseleksi dalam format Excel"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                Ekspor Excel (.xlsx)
-              </button>
-              <button
-                type="button"
-                onClick={() => handleAdvancedExport('CSV')}
-                className="w-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 py-2 px-3 text-xs font-medium rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                title="Unduh data terseleksi dalam format CSV"
-              >
-                <FileText className="w-3.5 h-3.5 text-slate-400" />
-                Unduh CSV
-              </button>
-            </div>
-
-            {userRole === 'admin' && (
-              <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
-                <span className="text-[11px] font-medium text-slate-500">Backup &amp; Impor</span>
-                <div className="grid grid-cols-3 gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleExportJSON}
-                    className="bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-1 text-[11px] font-medium rounded-md flex items-center justify-center gap-1 cursor-pointer transition-colors text-slate-700"
-                    title="Ekspor seluruh data ke JSON"
-                  >
-                    JSON
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-1 text-[11px] font-medium rounded-md flex items-center justify-center gap-1 cursor-pointer transition-colors text-slate-700"
-                    title="Impor data dari JSON"
-                  >
-                    Impor JSON
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => csvFileInputRef.current?.click()}
-                    className="bg-slate-50 hover:bg-slate-100 border border-slate-200 py-1.5 px-1 text-[11px] font-medium rounded-md flex items-center justify-center gap-1 cursor-pointer transition-colors text-slate-700"
-                    title="Impor data dari CSV"
-                  >
-                    Impor CSV
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleDownloadCSVTemplate}
-                  className="w-full text-left text-[11px] font-medium text-teal-700 hover:underline cursor-pointer flex items-center gap-1.5 pt-0.5"
-                >
-                  <Download className="w-3 h-3" />
-                  Unduh template CSV SLRT
-                </button>
-              </div>
-            )}
-
-            {/* Cloud Sync Controls */}
-            <div className="border-t border-slate-100 pt-3 flex flex-col gap-2">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="font-medium text-slate-500">Sinkronisasi Cloud</span>
-                <span className={`font-semibold ${unsyncedCount > 0 ? 'text-amber-700' : 'text-emerald-700'}`}>
-                  {unsyncedCount > 0 ? `${unsyncedCount} luring` : 'Tersinkron'}
-                </span>
-              </div>
-
-              <button
-                type="button"
-                onClick={toggleAutoSync}
-                className="w-full py-1.5 px-2.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-[11px] font-medium text-slate-700 flex items-center justify-between cursor-pointer transition-colors"
-              >
-                <span>Auto-Sync (5 menit)</span>
-                <span className={`font-semibold ${autoSyncEnabled ? 'text-teal-700' : 'text-slate-400'}`}>
-                  {autoSyncEnabled ? 'Aktif' : 'Mati'}
-                </span>
-              </button>
-
-              {unsyncedCount > 0 ? (
-                <button
-                  type="button"
-                  onClick={handleSyncAllOfflineChanges}
-                  disabled={cloudLoading}
-                  className="w-full bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white font-semibold py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 text-xs transition-colors cursor-pointer"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  Kirim {unsyncedCount} Data Luring
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => refreshFromCloud(true)}
-                  disabled={cloudLoading}
-                  className="w-full bg-slate-900 hover:bg-slate-800 disabled:bg-slate-300 text-white font-medium py-2 px-3 rounded-lg flex items-center justify-center gap-1.5 text-xs transition-colors cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
-                  {cloudLoading ? 'Menyinkronkan...' : 'Muat Ulang dari Cloud'}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleForceSynchronizeFromCloud}
+                onClick={handleSyncAllOfflineChanges}
                 disabled={cloudLoading}
-                className="w-full bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-600 hover:text-rose-700 py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1.5 cursor-pointer transition-colors text-[11px] font-medium"
-                title="Bersihkan cache browser dan tarik ulang data murni dari Google Sheets"
+                className="w-full py-2 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 disabled:bg-slate-300 text-white text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
-                <RotateCcw className="w-3 h-3" />
-                Bersihkan Cache &amp; Tarik Ulang
+                <Upload className="w-3.5 h-3.5" />
+                <span>Kirim {unsyncedCount} Data Luring</span>
               </button>
-
-              {userRole === 'admin' && (
-                <button
-                  type="button"
-                  onClick={handleBulkSyncToGoogleSheets}
-                  disabled={syncingRecordId !== null}
-                  className="w-full bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-50 text-slate-700 font-medium py-1.5 px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-[11px] transition-colors cursor-pointer"
-                  title="Khusus Admin: Kirim seluruh data lokal ke Google Sheets"
-                >
-                  <Database className="w-3 h-3 text-slate-400" />
-                  {syncingRecordId === 'all' ? 'Mengirim massal...' : 'Ekspor Massal ke Sheets'}
-                </button>
-              )}
-            </div>
-
-            <input
-              type="file"
-              ref={fileInputRef}
-              onChange={handleImportJSON}
-              accept=".json"
-              className="hidden"
-            />
-            <input
-              type="file"
-              ref={csvFileInputRef}
-              onChange={handleImportCSV}
-              accept=".csv"
-              className="hidden"
-            />
-            {userRole === 'admin' && (
-              <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={handleResetToDemo}
-                  className="text-[11px] text-slate-500 hover:text-slate-800 text-left cursor-pointer transition-colors flex items-center gap-1.5"
-                >
-                  <RotateCcw className="w-3 h-3" /> Atur ulang data simulasi
-                </button>
-                <button
-                  type="button"
-                  onClick={handleClearDatabase}
-                  className="text-[11px] text-rose-600 hover:text-rose-800 text-left cursor-pointer transition-colors flex items-center gap-1.5 font-medium"
-                >
-                  <Trash2 className="w-3 h-3" /> Kosongkan semua data
-                </button>
-              </div>
             )}
           </div>
+        </aside>
 
-        </section>
+        {/* Hidden file inputs for import */}
+        <input
+          type="file"
+          ref={fileInputRef}
+          onChange={handleImportJSON}
+          accept=".json"
+          className="hidden"
+        />
+        <input
+          type="file"
+          ref={csvFileInputRef}
+          onChange={handleImportCSV}
+          accept=".csv"
+          className="hidden"
+        />
 
-        {/* WORKSPACE DETAILED CONTENTS */}
-        <section className="col-span-12 lg:col-span-9 flex flex-col gap-6">
+        {/* MAIN DEDICATED WORKSPACE VIEWPORT */}
+        <section className="flex-1 min-w-0 w-full flex flex-col gap-5">
           
-          {/* 1. VIEW DATABASE VIEW TAB */}
+          {/* 1. DATABASE KUNJUNGAN — DEDICATED LIST VIEW OR FULL-PAGE DETAIL VIEW */}
           {activeTab === 'all-records' && (
-            <div className="flex flex-col gap-6 font-sans">
-              
-              {cloudLoading ? (
-                <BentoDetailsSkeleton />
-              ) : selectedRecord ? (
+            isDetailViewOpen && selectedRecord ? (
+              <div key={`detail-${selectedRecord.id}`}>
                 <BentoRecordDetails
                   rec={selectedRecord}
                   onPrint={handlePrintSlip}
@@ -6745,51 +6220,778 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                   isSyncingSheets={syncingRecordId === selectedRecord.id}
                   onMarkReverification={handleMarkReverification}
                   photoFetchStatus={photoFetchStatus}
+                  onBack={closeRecordDetail}
+                  onEdit={(rec) => handleEditRecordSetup(rec)}
+                  onDelete={userRole === 'admin' ? (id) => setShowDeleteConfirm(id) : undefined}
                 />
-              ) : (
-                <div className="bg-white rounded-2xl border border-slate-150 p-12 text-center text-slate-450 flex flex-col items-center justify-center gap-3 shadow-xs">
-                  <FileText className="w-12 h-12 text-slate-200" />
-                  <p className="text-sm font-bold">Belum Ada Data Kunjungan Terpilih</p>
-                  <p className="text-xs text-slate-400 max-w-sm leading-relaxed">
-                    Silakan pilih salah satu kartu antrean kunjungan di sebelah kiri untuk meninjau 18 lapangan data, mencetak formulir kualifikasi, atau mengedit laporan pendataan rujukan fasilitator.
-                  </p>
-                </div>
-              )}
-
-              {/* BULK MARKDOWN TABLE GENERATOR AT THE BOTTOM */}
-              <div className="bg-slate-900 text-slate-100 p-5 rounded-2xl border border-slate-800 mt-2 flex flex-col gap-3">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-3">
-                  <div>
-                    <h4 className="text-xs font-semibold text-white flex items-center gap-2">
-                      <FileSpreadsheet className="w-4 h-4 text-teal-400" /> Ringkasan Tabel Markdown (Hasil Filter)
-                    </h4>
-                    <p className="text-xs text-slate-400 leading-relaxed mt-1">
-                      Salin format tabel Markdown ini untuk laporan bulanan, dokumen resmi, atau email Dinas Sosial.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopyToClipboard(generateMarkdownTable(filteredRecords), 'tbl')}
-                    className="bg-slate-800 hover:bg-slate-700 text-white font-medium text-xs px-3.5 py-2 rounded-lg flex items-center justify-center gap-1.5 transition-colors shrink-0 cursor-pointer self-start sm:self-center border border-slate-700"
-                  >
-                    {copiedRecordId === 'tbl' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Clipboard className="w-3.5 h-3.5 text-slate-300" />}
-                    <span>{copiedRecordId === 'tbl' ? 'Tabel tersalin' : 'Salin Tabel'}</span>
-                  </button>
-                </div>
-
-                <div className="relative">
-                  <div className="max-h-56 overflow-y-auto font-mono text-[9px] bg-slate-950 p-4 rounded-xl text-indigo-200/90 border border-slate-850 select-all overflow-x-auto whitespace-pre leading-relaxed tracking-tight">
-                    {generateMarkdownTable(filteredRecords.slice(0, 50))}
-                  </div>
-                  {filteredRecords.length > 50 && (
-                    <p className="text-[10px] text-slate-400 mt-1.5 italic">
-                      Pratinjau menampilkan 50 dari {filteredRecords.length} baris agar halaman tetap ringan. Klik tombol &ldquo;Salin Tabel&rdquo; untuk menyalin seluruh {filteredRecords.length} data.
-                    </p>
-                  )}
-                </div>
               </div>
+            ) : (() => {
+              const totalRecordsCount = records.length;
+              const verifiedCount = records.filter(r => r.statusKunjungan === 'Sudah Dikunjungi').length;
+              const pendingCount = totalRecordsCount - verifiedCount;
+              const activeStaffCount = Array.from(new Set(records.map(r => r.namaFasilitator).filter(Boolean))).length;
+              const verifiedPct = totalRecordsCount > 0 ? Math.round((verifiedCount / totalRecordsCount) * 100) : 0;
+              const pendingPct = totalRecordsCount > 0 ? Math.round((pendingCount / totalRecordsCount) * 100) : 0;
 
-            </div>
+              const totalPages = Math.max(1, Math.ceil(filteredRecords.length / PAGE_SIZE));
+              const safePage = Math.min(currentPage, totalPages);
+              const startIdx = (safePage - 1) * PAGE_SIZE;
+              const endIdx = Math.min(filteredRecords.length, startIdx + PAGE_SIZE);
+              const paginatedRecords = filteredRecords.slice(startIdx, endIdx);
+
+              const hasActiveFilters = Boolean(
+                searchQuery || filterKecamatan || filterKelurahan || filterKunjungan ||
+                filterStatus || selectedFacilitatorFilter !== 'all' || selectedPendataFilter !== 'all' ||
+                filterStartMonth || filterStartYear || filterEndMonth || filterEndYear ||
+                filterVerifStartDate || filterVerifEndDate
+              );
+
+              const pageNumbers: (number | string)[] = [];
+              if (totalPages <= 7) {
+                for (let p = 1; p <= totalPages; p++) pageNumbers.push(p);
+              } else {
+                pageNumbers.push(1);
+                if (safePage > 3) pageNumbers.push('...');
+                for (let p = Math.max(2, safePage - 1); p <= Math.min(totalPages - 1, safePage + 1); p++) {
+                  pageNumbers.push(p);
+                }
+                if (safePage < totalPages - 2) pageNumbers.push('...');
+                pageNumbers.push(totalPages);
+              }
+
+              return (
+                <div key="list-view" className="flex flex-col gap-5 animate-fadeIn">
+                  {/* Vibrant Gradient Dashboard Banner */}
+                  <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-[#0f2440] via-[#124869] to-[#0f766e] text-white p-5 sm:p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="relative z-10">
+                      <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white">
+                        Database Kunjungan
+                      </h2>
+                      <p className="text-xs sm:text-sm text-teal-50/85 mt-1">
+                        Kelola dan pantau data rujukan serta hasil verifikasi lapangan SLRT Kota Tanjungbalai.
+                      </p>
+                    </div>
+                    <div className="relative z-10 flex items-center gap-2 shrink-0 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => setShowUtilityPanel(prev => !prev)}
+                        className={`min-h-[40px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                          showUtilityPanel
+                            ? 'bg-white text-[#0f2440] border-white shadow-xs'
+                            : 'bg-white/12 hover:bg-white/22 text-white border-white/25'
+                        }`}
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>Ekspor &amp; Sinkron</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { resetForm(); navigateToTab('add-record'); }}
+                        className="min-h-[40px] px-4 py-2 rounded-xl bg-emerald-400 hover:bg-emerald-300 text-[#0c213d] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-xs active:scale-[0.98]"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>Input Kunjungan</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* 4 EXECUTIVE KPI STAT CARDS (2 cols mobile, 4 cols desktop) */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    <div className="bg-gradient-to-br from-white via-white to-sky-50/90 rounded-2xl border border-sky-200/70 shadow-xs p-4 sm:p-5 flex flex-col gap-3 hover:border-sky-300 transition-colors">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-600">Total Klien</span>
+                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-[#0f2440] to-sky-700 text-white flex items-center justify-center shrink-0 shadow-xs">
+                          <Database className="w-4 h-4" />
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-2xl sm:text-3xl font-bold tracking-tight text-[#0f2440] tabular-nums">
+                          {totalRecordsCount.toLocaleString('id-ID')}
+                        </p>
+                        <p className="text-[11px] text-slate-500 mt-1">Seluruh berkas terdaftar</p>
+                      </div>
+                    </div>
+
+                    <div className="bg-gradient-to-br from-white via-white to-emerald-50/95 rounded-2xl border border-emerald-200/75 shadow-xs p-4 sm:p-5 flex flex-col gap-3 hover:border-emerald-300 transition-colors">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-600">Terverifikasi</span>
+                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-600 to-teal-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                          <CheckCircle2 className="w-4 h-4" />
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-2xl sm:text-3xl font-bold tracking-tight text-emerald-700 tabular-nums">
+                          {verifiedCount.toLocaleString('id-ID')}
+                        </p>
+                        <p className="text-[11px] text-emerald-700/80 mt-1 tabular-nums">{verifiedPct}% sudah dikunjungi</p>
+                      </div>
+                    </div>
+
+                    <div className="bg-gradient-to-br from-white via-white to-amber-50/95 rounded-2xl border border-amber-200/80 shadow-xs p-4 sm:p-5 flex flex-col gap-3 hover:border-amber-300 transition-colors">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-600">Menunggu</span>
+                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-amber-500 to-orange-500 text-white flex items-center justify-center shrink-0 shadow-xs">
+                          <Clock className="w-4 h-4" />
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-2xl sm:text-3xl font-bold tracking-tight text-amber-700 tabular-nums">
+                          {pendingCount.toLocaleString('id-ID')}
+                        </p>
+                        <p className="text-[11px] text-amber-700/80 mt-1 tabular-nums">{pendingPct}% menunggu kunjungan</p>
+                      </div>
+                    </div>
+
+                    <div className="bg-gradient-to-br from-white via-white to-teal-50/95 rounded-2xl border border-teal-200/75 shadow-xs p-4 sm:p-5 flex flex-col gap-3 hover:border-teal-300 transition-colors">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-600">Petugas Aktif</span>
+                        <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-teal-600 to-cyan-600 text-white flex items-center justify-center shrink-0 shadow-xs">
+                          <Users className="w-4 h-4" />
+                        </div>
+                      </div>
+                      <div>
+                        <p className="text-2xl sm:text-3xl font-bold tracking-tight text-teal-800 tabular-nums">
+                          {activeStaffCount.toLocaleString('id-ID')}
+                        </p>
+                        <p className="text-[11px] text-teal-700/80 mt-1">Fasilitator di lapangan</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* COLLAPSIBLE EXPORT, BACKUP & SYNC UTILITY PANEL */}
+                  {showUtilityPanel && (
+                    <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 flex flex-col gap-4 animate-fadeIn">
+                      <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                        <div>
+                          <h3 className="text-sm font-bold text-[#0f2440]">Ekspor, Impor &amp; Sinkronisasi Cloud</h3>
+                          <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                            {filteredRecords.length.toLocaleString('id-ID')} data sesuai filter aktif siap diekspor
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowUtilityPanel(false)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer"
+                          aria-label="Tutup panel ekspor"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold text-slate-700">Unduh Laporan</p>
+                          <div className="flex flex-col gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleAdvancedExport('xlsx')}
+                              className="min-h-[38px] w-full bg-teal-700 hover:bg-teal-800 text-white py-2 px-3 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <FileSpreadsheet className="w-3.5 h-3.5" />
+                              Ekspor Excel (.xlsx)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleAdvancedExport('CSV')}
+                              className="min-h-[38px] w-full bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 py-2 px-3 text-xs font-semibold rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <FileText className="w-3.5 h-3.5 text-slate-400" />
+                              Unduh CSV
+                            </button>
+                          </div>
+                        </div>
+
+                        {userRole === 'admin' && (
+                          <div className="space-y-2">
+                            <p className="text-xs font-semibold text-slate-700">Backup &amp; Impor Data</p>
+                            <div className="grid grid-cols-3 gap-2">
+                              <button
+                                type="button"
+                                onClick={handleExportJSON}
+                                className="min-h-[38px] bg-slate-50 hover:bg-slate-100 border border-slate-200 py-2 px-2 text-xs font-semibold rounded-xl cursor-pointer text-slate-700 transition-colors"
+                              >
+                                JSON
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => fileInputRef.current?.click()}
+                                className="min-h-[38px] bg-slate-50 hover:bg-slate-100 border border-slate-200 py-2 px-2 text-xs font-semibold rounded-xl cursor-pointer text-slate-700 transition-colors"
+                              >
+                                Impor JSON
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => csvFileInputRef.current?.click()}
+                                className="min-h-[38px] bg-slate-50 hover:bg-slate-100 border border-slate-200 py-2 px-2 text-xs font-semibold rounded-xl cursor-pointer text-slate-700 transition-colors"
+                              >
+                                Impor CSV
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={handleDownloadCSVTemplate}
+                              className="text-xs font-semibold text-teal-700 hover:underline cursor-pointer inline-flex items-center gap-1.5 pt-1"
+                            >
+                              <Download className="w-3.5 h-3.5" />
+                              Unduh template CSV SLRT
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="space-y-2">
+                          <p className="text-xs font-semibold text-slate-700">Kontrol Cloud &amp; Cache</p>
+                          <div className="flex flex-col gap-2">
+                            <button
+                              type="button"
+                              onClick={() => refreshFromCloud(true)}
+                              disabled={cloudLoading}
+                              className="min-h-[38px] w-full bg-[#0f2440] hover:bg-[#17345a] disabled:bg-slate-300 text-white font-semibold py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 text-xs transition-colors cursor-pointer"
+                            >
+                              <RefreshCw className={`w-3.5 h-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
+                              {cloudLoading ? 'Menyinkronkan...' : 'Muat Ulang dari Cloud'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleForceSynchronizeFromCloud}
+                              disabled={cloudLoading}
+                              className="min-h-[38px] w-full bg-white hover:bg-rose-50 border border-slate-200 hover:border-rose-200 text-slate-600 hover:text-rose-700 py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors text-xs font-medium"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              Bersihkan Cache &amp; Tarik Ulang
+                            </button>
+                            {userRole === 'admin' && (
+                              <button
+                                type="button"
+                                onClick={handleBulkSyncToGoogleSheets}
+                                disabled={syncingRecordId !== null}
+                                className="min-h-[38px] w-full bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-50 text-slate-700 font-medium py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 text-xs transition-colors cursor-pointer"
+                              >
+                                <Database className="w-3.5 h-3.5 text-slate-400" />
+                                {syncingRecordId === 'all' ? 'Mengirim massal...' : 'Ekspor Massal ke Sheets'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {userRole === 'admin' && (
+                        <div className="flex flex-wrap items-center gap-4 pt-3 border-t border-slate-100 text-xs">
+                          <button
+                            type="button"
+                            onClick={handleResetToDemo}
+                            className="text-slate-500 hover:text-slate-800 cursor-pointer inline-flex items-center gap-1.5"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" /> Atur ulang data simulasi
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handleClearDatabase}
+                            className="text-rose-600 hover:text-rose-800 cursor-pointer inline-flex items-center gap-1.5 font-semibold"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Kosongkan semua data
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* SEARCH & FILTER BAR */}
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-4 sm:p-5 flex flex-col gap-3.5">
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
+                      <div className="md:col-span-5 relative">
+                        <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400 pointer-events-none" />
+                        <input
+                          type="text"
+                          placeholder="Cari nama klien, alamat, atau kelurahan..."
+                          value={searchQuery}
+                          onChange={(e) => setSearchQuery(e.target.value)}
+                          className="w-full min-h-[42px] bg-slate-50 focus:bg-white border border-slate-200 text-xs sm:text-sm py-2 pl-10 pr-9 rounded-xl placeholder-slate-400 focus:outline-none focus:border-teal-700 text-slate-800 transition-colors"
+                        />
+                        {searchQuery && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchQuery('')}
+                            className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+                            aria-label="Hapus pencarian"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <select
+                          value={filterKecamatan}
+                          onChange={(e) => { setFilterKecamatan(e.target.value); setFilterKelurahan(''); }}
+                          className="w-full min-h-[42px] bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs px-3 py-2 focus:border-teal-700 text-slate-700 font-medium outline-none cursor-pointer"
+                        >
+                          <option value="">Semua Kecamatan</option>
+                          {Object.keys(TANJUNGBALAI_LOCATIONS).map(k => (
+                            <option key={k} value={k}>{k}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <select
+                          value={filterKelurahan}
+                          onChange={(e) => setFilterKelurahan(e.target.value)}
+                          className="w-full min-h-[42px] bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs px-3 py-2 focus:border-teal-700 text-slate-700 font-medium outline-none cursor-pointer"
+                        >
+                          <option value="">Semua Kelurahan</option>
+                          {filterKecamatan ? (
+                            TANJUNGBALAI_LOCATIONS[filterKecamatan as keyof typeof TANJUNGBALAI_LOCATIONS]?.map(k => (
+                              <option key={k} value={k}>{k}</option>
+                            ))
+                          ) : (
+                            Array.from(new Set(Object.values(TANJUNGBALAI_LOCATIONS).flat())).map(k => (
+                              <option key={k} value={k}>{k}</option>
+                            ))
+                          )}
+                        </select>
+                      </div>
+
+                      <div className="md:col-span-3 flex gap-2">
+                        <select
+                          value={filterKunjungan}
+                          onChange={(e) => setFilterKunjungan(e.target.value)}
+                          className="flex-1 min-w-0 min-h-[42px] bg-slate-50 focus:bg-white border border-slate-200 rounded-xl text-xs px-3 py-2 focus:border-teal-700 outline-none font-medium text-slate-700 cursor-pointer"
+                        >
+                          <option value="">Semua Status</option>
+                          <option value="Belum Dikunjungi">Belum Dikunjungi</option>
+                          <option value="Sudah Dikunjungi">Sudah Dikunjungi</option>
+                          <option value="Perlu Verifikasi Ulang">Verifikasi Ulang</option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() => setShowAdvancedFilters(!showAdvancedFilters)}
+                          className={`min-h-[42px] px-3.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+                            showAdvancedFilters
+                              ? 'bg-[#0f2440] text-white border-[#0f2440]'
+                              : 'bg-white hover:bg-slate-50 text-slate-700 border-slate-200'
+                          }`}
+                          title="Filter lanjutan & periode"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span className="hidden sm:inline">Filter</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {showAdvancedFilters && (
+                      <div className="pt-3.5 border-t border-slate-100 flex flex-col gap-4 animate-fadeIn">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                          <div>
+                            <label className="text-[11px] font-semibold text-slate-600 block mb-1">Fasilitator Lapangan</label>
+                            <select
+                              value={selectedFacilitatorFilter}
+                              onChange={(e) => setSelectedFacilitatorFilter(e.target.value)}
+                              className="w-full min-h-[38px] bg-slate-50 border border-slate-200 rounded-xl text-xs px-2.5 py-1.5 focus:border-teal-700 text-slate-700 outline-none font-medium"
+                            >
+                              <option value="all">Semua Fasilitator</option>
+                              {facilitators.filter(f => f.status === 'APPROVED').map(f => (
+                                <option key={f.id} value={f.name}>{f.name}</option>
+                              ))}
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] font-semibold text-slate-600 block mb-1">Nama Pendata</label>
+                            <select
+                              value={selectedPendataFilter}
+                              onChange={(e) => setSelectedPendataFilter(e.target.value)}
+                              className="w-full min-h-[38px] bg-slate-50 border border-slate-200 rounded-xl text-xs px-2.5 py-1.5 focus:border-teal-700 text-slate-700 outline-none font-medium"
+                            >
+                              <option value="all">Semua Pendata</option>
+                              {facilitators.filter(f => f.status === 'APPROVED').map(f => (
+                                <option key={f.id} value={f.name}>{f.name}</option>
+                              ))}
+                              <option value="Admin Dinsos">Admin Dinsos</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] font-semibold text-slate-600 block mb-1">Rentang Mulai Verifikasi</label>
+                            <input
+                              type="date"
+                              value={filterVerifStartDate}
+                              onChange={(e) => setFilterVerifStartDate(e.target.value)}
+                              className="w-full min-h-[38px] bg-slate-50 border border-slate-200 rounded-xl text-xs px-2.5 py-1.5 text-slate-700 focus:border-teal-700 outline-none font-medium"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] font-semibold text-slate-600 block mb-1">Sampai Tanggal Verifikasi</label>
+                            <input
+                              type="date"
+                              value={filterVerifEndDate}
+                              onChange={(e) => setFilterVerifEndDate(e.target.value)}
+                              className="w-full min-h-[38px] bg-slate-50 border border-slate-200 rounded-xl text-xs px-2.5 py-1.5 text-slate-700 focus:border-teal-700 outline-none font-medium"
+                            />
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="text-[11px] font-semibold text-slate-600 block mb-1">Mulai Periode (Bulan &amp; Tahun)</label>
+                            <div className="grid grid-cols-2 gap-2">
+                              <select
+                                value={filterStartMonth}
+                                onChange={(e) => setFilterStartMonth(e.target.value)}
+                                className="min-h-[38px] bg-slate-50 border border-slate-200 rounded-xl text-xs px-2.5 py-1.5 text-slate-700 focus:border-teal-700 outline-none"
+                              >
+                                <option value="">Bulan</option>
+                                {['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'].map((m, idx) => (
+                                  <option key={m} value={String(idx + 1)}>{m}</option>
+                                ))}
+                              </select>
+                              <select
+                                value={filterStartYear}
+                                onChange={(e) => setFilterStartYear(e.target.value)}
+                                className="min-h-[38px] bg-slate-50 border border-slate-200 rounded-xl text-xs px-2.5 py-1.5 text-slate-700 focus:border-teal-700 outline-none"
+                              >
+                                <option value="">Tahun</option>
+                                {['2024','2025','2026','2027','2028'].map(y => (
+                                  <option key={y} value={y}>{y}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="text-[11px] font-semibold text-slate-600 block mb-1">Akhir Periode (Bulan &amp; Tahun)</label>
+                            <div className="grid grid-cols-2 gap-2">
+                              <select
+                                value={filterEndMonth}
+                                onChange={(e) => setFilterEndMonth(e.target.value)}
+                                className="min-h-[38px] bg-slate-50 border border-slate-200 rounded-xl text-xs px-2.5 py-1.5 text-slate-700 focus:border-teal-700 outline-none"
+                              >
+                                <option value="">Bulan</option>
+                                {['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'].map((m, idx) => (
+                                  <option key={m} value={String(idx + 1)}>{m}</option>
+                                ))}
+                              </select>
+                              <select
+                                value={filterEndYear}
+                                onChange={(e) => setFilterEndYear(e.target.value)}
+                                className="min-h-[38px] bg-slate-50 border border-slate-200 rounded-xl text-xs px-2.5 py-1.5 text-slate-700 focus:border-teal-700 outline-none"
+                              >
+                                <option value="">Tahun</option>
+                                {['2024','2025','2026','2027','2028'].map(y => (
+                                  <option key={y} value={y}>{y}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+                        </div>
+
+                        {Object.keys(kelurahanStats).length > 0 && (
+                          <div className="pt-2 border-t border-slate-100">
+                            <div className="flex items-center justify-between mb-2">
+                              <span className="text-[11px] font-semibold text-slate-600">Saring Cepat per Kelurahan</span>
+                              {filterKelurahan && (
+                                <button
+                                  type="button"
+                                  onClick={() => setFilterKelurahan('')}
+                                  className="text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
+                                >
+                                  Reset kelurahan
+                                </button>
+                              )}
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 max-h-[168px] overflow-y-auto pr-1">
+                              {(Object.entries(kelurahanStats) as [string, { total: number; visited: number; unvisited: number }][])
+                                .map(([kelName, stats]) => {
+                                  const isKelActive = filterKelurahan.toLowerCase() === kelName.toLowerCase();
+                                  return (
+                                    <button
+                                      key={kelName}
+                                      type="button"
+                                      onClick={() => setFilterKelurahan(isKelActive ? '' : kelName)}
+                                      className={`p-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                                        isKelActive
+                                          ? 'bg-teal-50 border-teal-600 text-teal-950'
+                                          : 'bg-slate-50/70 hover:bg-slate-100 border-slate-200 text-slate-700'
+                                      }`}
+                                    >
+                                      <span className="text-[11px] font-bold truncate block">{kelName}</span>
+                                      <span className="text-[10px] text-slate-500 tabular-nums mt-0.5 block">
+                                        {stats.visited}/{stats.total} selesai
+                                      </span>
+                                    </button>
+                                  );
+                                })}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Result count & Reset */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs text-slate-500 tabular-nums">
+                      <span>
+                        {filteredRecords.length === 0
+                          ? 'Tidak ada data yang cocok dengan filter.'
+                          : `Menampilkan ${startIdx + 1}–${endIdx} dari ${filteredRecords.length.toLocaleString('id-ID')} data klien`}
+                      </span>
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={resetAllFilters}
+                          className="text-xs font-semibold text-teal-700 hover:text-teal-900 cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          Reset semua filter
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* CLIENT QUEUE CARD GRID */}
+                  {cloudLoading ? (
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                      {Array.from({ length: 6 }).map((_, i) => (
+                        <div key={i} className="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 animate-pulse">
+                          <div className="flex justify-between gap-2">
+                            <div className="h-4 bg-slate-200 rounded w-2/3" />
+                            <div className="h-4 bg-slate-100 rounded w-16" />
+                          </div>
+                          <div className="h-3 bg-slate-100 rounded w-full" />
+                          <div className="h-3 bg-slate-100 rounded w-1/2" />
+                        </div>
+                      ))}
+                    </div>
+                  ) : filteredRecords.length === 0 ? (
+                    <div className="bg-white rounded-2xl border border-slate-200 p-12 text-center flex flex-col items-center justify-center gap-3">
+                      <div className="w-12 h-12 rounded-2xl bg-slate-100 flex items-center justify-center text-slate-400">
+                        <Search className="w-6 h-6" />
+                      </div>
+                      <p className="text-sm font-bold text-slate-900">Tidak ada kunjungan ditemukan</p>
+                      <p className="text-xs text-slate-500 max-w-sm leading-relaxed">
+                        Coba ubah kata kunci pencarian atau reset filter untuk melihat seluruh data klien.
+                      </p>
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={resetAllFilters}
+                          className="mt-1 px-4 py-2 rounded-xl bg-[#0f2440] hover:bg-[#17345a] text-white text-xs font-semibold cursor-pointer transition-colors"
+                        >
+                          Reset Filter
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5 sm:gap-4">
+                        {paginatedRecords.map((rec) => {
+                          const isVisited = rec.statusKunjungan === 'Sudah Dikunjungi';
+                          const isReverify = rec.statusKunjungan === 'Perlu Verifikasi Ulang';
+                          const statusColorText = isVisited
+                            ? 'text-emerald-700'
+                            : isReverify
+                              ? 'text-amber-700'
+                              : 'text-slate-600';
+                          const StatusIcon = isVisited
+                            ? CheckCircle2
+                            : isReverify
+                              ? RefreshCw
+                              : Clock;
+                          const photoCount = [
+                            rec.fotoKkKtp || rec.foto_ktp_url,
+                            rec.fotoDepanRumah || rec.foto_hunian_url,
+                            rec.dokumentasiBukti
+                          ].filter(Boolean).length;
+
+                          return (
+                            <div
+                              key={rec.id}
+                              onClick={() => openRecordDetail(rec.id)}
+                              role="button"
+                              tabIndex={0}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  openRecordDetail(rec.id);
+                                }
+                              }}
+                              className="bg-white rounded-2xl border border-slate-200 hover:border-teal-600 hover:shadow-sm p-4 sm:p-5 flex flex-col justify-between gap-3.5 cursor-pointer transition-all group active:scale-[0.99] text-left"
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <h3 className="text-sm font-bold text-[#0f2440] group-hover:text-teal-800 transition-colors truncate">
+                                    {rec.namaKlien || '-'}
+                                  </h3>
+                                  <p className="text-xs text-slate-500 mt-1 line-clamp-1">
+                                    {rec.alamatKlien || '-'}
+                                  </p>
+                                  <p className="text-[11px] text-slate-400 mt-0.5 truncate">
+                                    Kel. {rec.kelurahan || '-'} · Kec. {rec.kecamatan || '-'}
+                                  </p>
+                                </div>
+
+                                <div className="flex items-center gap-0.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => { e.stopPropagation(); handleEditRecordSetup(rec); }}
+                                    className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-800 cursor-pointer transition-colors"
+                                    title="Ubah data"
+                                    aria-label="Ubah data"
+                                  >
+                                    <Edit className="w-3.5 h-3.5" />
+                                  </button>
+                                  {userRole === 'admin' && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => { e.stopPropagation(); setShowDeleteConfirm(rec.id); }}
+                                      className="p-1.5 rounded-lg text-slate-400 hover:bg-rose-50 hover:text-rose-700 cursor-pointer transition-colors"
+                                      title="Hapus data"
+                                      aria-label="Hapus data"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100 text-xs">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span className={`inline-flex items-center gap-1 font-semibold whitespace-nowrap ${statusColorText}`}>
+                                    <StatusIcon className="w-3.5 h-3.5 shrink-0" />
+                                    {isVisited ? 'Terverifikasi' : isReverify ? 'Verifikasi Ulang' : 'Menunggu'}
+                                  </span>
+                                  <span className="text-slate-300">·</span>
+                                  <span className="text-slate-600 truncate">
+                                    {rec.status || 'Miskin'}
+                                  </span>
+                                </div>
+
+                                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 shrink-0">
+                                  {rec.isHighPriority && (
+                                    <span className="text-rose-600 mr-1">Prioritas</span>
+                                  )}
+                                  {photoCount > 0 && (
+                                    <span className="text-slate-400 tabular-nums mr-1 inline-flex items-center gap-0.5">
+                                      <ImageIcon className="w-3 h-3" />
+                                      {photoCount}
+                                    </span>
+                                  )}
+                                  <span>Detail</span>
+                                  <ChevronRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {/* PAGINATION BAR */}
+                      {totalPages > 1 && (
+                        <nav aria-label="Navigasi halaman data" className="bg-white rounded-2xl border border-slate-200 shadow-xs px-4 py-3 flex flex-col sm:flex-row items-center justify-between gap-3">
+                          <span className="text-xs text-slate-500 tabular-nums">
+                            Halaman <strong className="text-slate-900">{safePage}</strong> dari <strong className="text-slate-900">{totalPages}</strong>
+                          </span>
+
+                          <div className="flex items-center gap-1 flex-wrap justify-center">
+                            <button
+                              type="button"
+                              onClick={() => { setCurrentPage(1); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                              disabled={safePage === 1}
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                              aria-label="Halaman pertama"
+                            >
+                              <ChevronsLeft className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setCurrentPage(p => Math.max(1, p - 1)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                              disabled={safePage === 1}
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                              aria-label="Halaman sebelumnya"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                            </button>
+
+                            {pageNumbers.map((num, idx) =>
+                              num === '...' ? (
+                                <span key={`dots-${idx}`} className="px-2 text-xs text-slate-400">...</span>
+                              ) : (
+                                <button
+                                  key={num}
+                                  type="button"
+                                  onClick={() => { setCurrentPage(Number(num)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                                  className={`min-h-[38px] min-w-[38px] px-2.5 flex items-center justify-center rounded-xl text-xs font-semibold tabular-nums transition-colors cursor-pointer ${
+                                    safePage === num
+                                      ? 'bg-[#0f2440] text-white'
+                                      : 'border border-slate-200 text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {num}
+                                </button>
+                              )
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={() => { setCurrentPage(p => Math.min(totalPages, p + 1)); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                              disabled={safePage === totalPages}
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                              aria-label="Halaman berikutnya"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => { setCurrentPage(totalPages); window.scrollTo({ top: 0, behavior: 'smooth' }); }}
+                              disabled={safePage === totalPages}
+                              className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl border border-slate-200 text-slate-600 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                              aria-label="Halaman terakhir"
+                            >
+                              <ChevronsRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        </nav>
+                      )}
+                    </>
+                  )}
+
+                  {/* COLLAPSIBLE MARKDOWN TABLE GENERATOR */}
+                  <div className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+                    <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setShowMarkdownPreview(prev => !prev)}
+                        className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 hover:text-teal-700 cursor-pointer"
+                      >
+                        <FileSpreadsheet className="w-4 h-4 text-teal-700" />
+                        <span>Ringkasan Tabel Markdown (Hasil Filter)</span>
+                        {showMarkdownPreview ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyToClipboard(generateMarkdownTable(filteredRecords), 'tbl')}
+                        className="min-h-[36px] bg-[#0f2440] hover:bg-[#17345a] text-white font-semibold text-xs px-3.5 py-1.5 rounded-xl flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        {copiedRecordId === 'tbl' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Clipboard className="w-3.5 h-3.5 text-slate-300" />}
+                        <span>{copiedRecordId === 'tbl' ? 'Tabel tersalin' : 'Salin Tabel'}</span>
+                      </button>
+                    </div>
+                    {showMarkdownPreview && (
+                      <div className="px-5 pb-5">
+                        <div className="max-h-56 overflow-y-auto font-mono text-[10px] bg-[#0a1628] p-4 rounded-xl text-slate-200 border border-slate-800 select-all overflow-x-auto whitespace-pre leading-relaxed">
+                          {generateMarkdownTable(filteredRecords.slice(0, 50))}
+                        </div>
+                        {filteredRecords.length > 50 && (
+                          <p className="text-[11px] text-slate-500 mt-2">
+                            Pratinjau menampilkan 50 dari {filteredRecords.length.toLocaleString('id-ID')} baris agar halaman tetap ringan. Klik &ldquo;Salin Tabel&rdquo; untuk menyalin seluruh hasil filter.
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })()
           )}
 
           {/* 2. FORM ADD OR EDIT DATA TAB */}
@@ -7255,8 +7457,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                 key={`dashboard-summary-${activeTab}-${records.length}`}
                 records={records} 
                 onSelectRecord={(id) => {
-                  setSelectedRecordId(id);
-                  setActiveTab('all-records');
+                  openRecordDetail(id);
                 }}
               />
             </Suspense>
@@ -7426,18 +7627,193 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
       </main>
     )}
 
-      {/* FOOTER BAR WITH METADATA AS SPECIFIED */}
-      <footer className="h-9 bg-slate-900 border-t border-slate-850 text-slate-450 font-mono text-[10px] flex items-center justify-between px-6 md:px-8 mt-auto shrink-0 select-none uppercase tracking-widest leading-none">
-        <div className="flex gap-4">
-          <span>Sistem: v1.1.4-STABLE</span>
-          <span className="hidden sm:inline">|</span>
-          <span className="hidden sm:inline">Server: Tg-Balai-02</span>
+      {/* MOBILE BOTTOM NAVIGATION BAR (4 THUMB-FRIENDLY TABS) */}
+      {userRole !== 'warga' && (
+        <nav
+          aria-label="Navigasi bawah seluler"
+          className="lg:hidden fixed bottom-0 inset-x-0 h-14 pb-safe bg-white/95 backdrop-blur-md border-t border-slate-200 z-40 grid grid-cols-4 items-center"
+        >
+          <button
+            type="button"
+            onClick={() => navigateToTab('all-records')}
+            className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer transition-colors ${
+              activeTab === 'all-records' ? 'text-[#0f2440]' : 'text-slate-400'
+            }`}
+          >
+            <Database className={`w-5 h-5 ${activeTab === 'all-records' ? 'text-teal-700' : 'text-slate-400'}`} />
+            <span>Database</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateToTab('dashboard-summary')}
+            className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer transition-colors ${
+              activeTab === 'dashboard-summary' ? 'text-[#0f2440]' : 'text-slate-400'
+            }`}
+          >
+            <BarChart3 className={`w-5 h-5 ${activeTab === 'dashboard-summary' ? 'text-teal-700' : 'text-slate-400'}`} />
+            <span>Statistik</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => { resetForm(); navigateToTab('add-record'); }}
+            className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer transition-colors ${
+              activeTab === 'add-record' ? 'text-[#0f2440]' : 'text-slate-400'
+            }`}
+          >
+            <Plus className={`w-5 h-5 ${activeTab === 'add-record' ? 'text-teal-700' : 'text-slate-400'}`} />
+            <span>Input</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer transition-colors ${
+              mobileMenuOpen || ['smart-parser', 'help', 'facilitators'].includes(activeTab) ? 'text-[#0f2440]' : 'text-slate-400'
+            }`}
+          >
+            <MoreHorizontal className={`w-5 h-5 ${['smart-parser', 'help', 'facilitators'].includes(activeTab) ? 'text-teal-700' : 'text-slate-400'}`} />
+            <span>Menu</span>
+          </button>
+        </nav>
+      )}
+
+      {/* MOBILE NAVIGATION DRAWER */}
+      {mobileMenuOpen && userRole !== 'warga' && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/50 backdrop-blur-xs lg:hidden flex justify-end animate-fadeIn"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div
+            className="w-[82vw] max-w-[320px] h-full bg-white shadow-2xl flex flex-col animate-slideInRight overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="bg-[#0f2440] text-white px-5 py-4 flex items-center justify-between">
+              <div>
+                <p className="text-sm font-bold leading-none">STEMPEL KITO</p>
+                <p className="text-[11px] text-teal-300 mt-1">Dinas Sosial Kota Tanjungbalai</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="min-h-[38px] min-w-[38px] flex items-center justify-center rounded-xl text-slate-300 hover:text-white hover:bg-white/10 cursor-pointer"
+                aria-label="Tutup menu"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 flex flex-col gap-5 flex-1">
+              {/* Role Switcher */}
+              <div>
+                <p className="text-[11px] font-semibold text-slate-400 mb-2">Ganti Mode Akses</p>
+                <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl">
+                  {[
+                    { role: 'admin' as const, label: 'Admin' },
+                    { role: 'facilitator' as const, label: 'Fasilitator' },
+                    { role: 'warga' as const, label: 'Warga' }
+                  ].map(item => (
+                    <button
+                      key={item.role}
+                      type="button"
+                      onClick={() => {
+                        setUserRole(item.role);
+                        setMobileMenuOpen(false);
+                        if (item.role !== 'warga') navigateToTab('all-records');
+                      }}
+                      className={`py-2 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                        userRole === item.role ? 'bg-[#0f2440] text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* All Menu Items */}
+              <div className="flex flex-col gap-1">
+                <p className="text-[11px] font-semibold text-slate-400 mb-1">Menu Utama</p>
+                {[
+                  { id: 'all-records' as const, label: 'Database Kunjungan', icon: Database, count: records.length },
+                  { id: 'dashboard-summary' as const, label: 'Ringkasan Statistik', icon: BarChart3 },
+                  { id: 'add-record' as const, label: 'Input Kunjungan Baru', icon: Plus },
+                  { id: 'smart-parser' as const, label: 'Parser WhatsApp', icon: Wand2 },
+                  { id: 'help' as const, label: 'Panduan & Skrip Sheets', icon: BookOpen },
+                  ...(userRole === 'admin'
+                    ? [{ id: 'facilitators' as const, label: 'Verifikasi Petugas', icon: Users, count: facilitators.filter(f => f.status === 'PENDING_APPROVAL').length }]
+                    : [])
+                ].map(item => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        if (item.id === 'add-record') resetForm();
+                        navigateToTab(item.id);
+                      }}
+                      className={`min-h-[44px] w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-semibold flex items-center justify-between cursor-pointer transition-colors ${
+                        active ? 'bg-[#0f2440] text-white' : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="flex items-center gap-3">
+                        <Icon className={`w-4 h-4 ${active ? 'text-teal-300' : 'text-slate-400'}`} />
+                        <span>{item.label}</span>
+                      </span>
+                      {typeof item.count === 'number' && item.count > 0 && (
+                        <span className={`text-[11px] tabular-nums ${active ? 'text-teal-200' : 'text-slate-400'}`}>
+                          {item.count.toLocaleString('id-ID')}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Sync & Account Footer */}
+              <div className="mt-auto pt-4 border-t border-slate-100 flex flex-col gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => { refreshFromCloud(true); setMobileMenuOpen(false); }}
+                  disabled={cloudLoading}
+                  className="min-h-[44px] w-full rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-300 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <RefreshCw className={`w-4 h-4 ${cloudLoading ? 'animate-spin' : ''}`} />
+                  <span>{cloudLoading ? 'Menyinkronkan...' : 'Sinkronkan Google Sheets'}</span>
+                </button>
+
+                {((userRole === 'admin' && session?.role === 'admin') ||
+                  (userRole === 'facilitator' && session?.role === 'facilitator')) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSession(null);
+                      setAuthEmail('');
+                      setAuthPassword('');
+                      setAuthUsername('');
+                      setActiveTab('all-records');
+                      setIsDetailViewOpen(false);
+                      setMobileMenuOpen(false);
+                    }}
+                    className="min-h-[44px] w-full rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    <span>Keluar Akun</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
-        <div className="flex gap-4 items-center">
-          <span className="flex items-center gap-1"><span className="w-1.5 h-1.5 bg-emerald-500 rounded-full"></span> System Online</span>
-          <span>|</span>
-          <span>Dinsos Tanjungbalai</span>
-        </div>
+      )}
+
+      {/* QUIET INSTITUTIONAL FOOTER */}
+      <footer className="hidden lg:flex h-11 bg-white border-t border-slate-200 text-slate-500 text-xs items-center justify-between px-6 mt-auto shrink-0">
+        <span>© 2026 Dinas Sosial Kota Tanjungbalai</span>
+        <span>STEMPEL KITO · Sistem Monitoring dan Pelayanan Data Kunjungan</span>
       </footer>
 
       {/* CONFIRMATION OVERLAYS */}

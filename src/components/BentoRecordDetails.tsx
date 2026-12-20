@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { SLRTRecord, getSafeBase64Url } from '../types';
 import {
+  ArrowLeft,
   Printer,
   Calendar,
   FileText,
@@ -10,7 +11,6 @@ import {
   Camera,
   Clock,
   CheckCircle2,
-  User,
   UserCheck,
   Download,
   Home,
@@ -20,7 +20,15 @@ import {
   MapPin,
   AlertTriangle,
   ExternalLink,
-  FileSpreadsheet
+  FileSpreadsheet,
+  Edit,
+  Trash2,
+  Phone,
+  Briefcase,
+  ChevronDown,
+  ChevronUp,
+  Image as ImageIcon,
+  Info
 } from 'lucide-react';
 
 interface BentoRecordDetailsProps {
@@ -36,6 +44,9 @@ interface BentoRecordDetailsProps {
   isSyncingSheets?: boolean;
   onMarkReverification?: (rec: SLRTRecord, note: string) => void;
   photoFetchStatus?: 'idle' | 'loading' | 'legacy_script' | 'empty' | 'error';
+  onBack?: () => void;
+  onEdit?: (rec: SLRTRecord) => void;
+  onDelete?: (id: string) => void;
 }
 
 export default function BentoRecordDetails({
@@ -50,15 +61,23 @@ export default function BentoRecordDetails({
   onSyncSheets,
   isSyncingSheets = false,
   onMarkReverification,
-  photoFetchStatus = 'idle'
+  photoFetchStatus = 'idle',
+  onBack,
+  onEdit,
+  onDelete
 }: BentoRecordDetailsProps) {
   const [reverifyNote, setReverifyNote] = useState('');
   const [reverifyError, setReverifyError] = useState('');
+  const [reverifySent, setReverifySent] = useState(false);
   const [previewPhotoModal, setPreviewPhotoModal] = useState<{ url: string; title: string } | null>(null);
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+  const [showTextPreview, setShowTextPreview] = useState(false);
 
   useEffect(() => {
     setFailedUrls({});
+    setReverifyNote('');
+    setReverifyError('');
+    setReverifySent(false);
   }, [rec.id]);
 
   const getStatusClass = (status: string | undefined) => {
@@ -85,338 +104,489 @@ export default function BentoRecordDetails({
   const isVerified = rec.statusKunjungan === 'Sudah Dikunjungi';
   const isReverify = rec.statusKunjungan === 'Perlu Verifikasi Ulang';
 
+  const initials = (rec.namaKlien || 'KL')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map(w => w[0]?.toUpperCase() || '')
+    .join('') || 'KL';
+
+  const photoSlots = [
+    { label: 'Foto KTP / KK', desc: 'Dokumen kependudukan klien', url: fotoKk, title: 'Dokumentasi Berkas KTP / KK', icon: FileText },
+    { label: 'Foto Depan Rumah', desc: 'Kondisi tampak depan hunian', url: fotoRumah, title: 'Dokumentasi Depan Rumah', icon: Home },
+    { label: 'Foto Kontrol Kunjungan', desc: 'Bukti kunjungan lapangan petugas', url: fotoOps, title: 'Dokumentasi Kontrol Lapangan', icon: Camera }
+  ];
+
+  const latestReverify = [...(rec.statusHistory || [])]
+    .reverse()
+    .find(h => h.status === 'Perlu Verifikasi Ulang');
+
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5 auto-rows-auto">
-      {/* CARD 1: PROFILE HEADER */}
-      <div
-        id="bento-profile"
-        className="col-span-1 md:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 flex flex-col sm:flex-row items-start gap-4"
-      >
-        <div className="w-12 h-12 bg-slate-100 border border-slate-200 rounded-xl flex items-center justify-center text-slate-600 shrink-0">
-          <User className="w-6 h-6" />
+    <div className="flex flex-col gap-5 animate-fadeIn">
+      {/* TOP NAVIGATION & ACTION BAR */}
+      <div className="bg-white border border-slate-200 rounded-2xl p-3.5 sm:px-5 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+        <div className="flex items-center gap-3 min-w-0">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              className="min-h-[40px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold transition-colors cursor-pointer shrink-0 active:scale-[0.98]"
+            >
+              <ArrowLeft className="w-4 h-4 text-[#0f2440]" />
+              <span>Kembali ke Daftar</span>
+            </button>
+          )}
+          <div className="min-w-0 hidden sm:block">
+            <p className="text-[11px] text-slate-500 leading-none truncate">
+              Database Kunjungan / Detail Klien
+            </p>
+            <p className="text-sm font-bold text-slate-900 mt-1 leading-none truncate">
+              {rec.namaKlien}
+            </p>
+          </div>
         </div>
-        <div className="flex-1 min-w-0">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+
+        <div className="flex items-center gap-2 flex-wrap justify-start sm:justify-end">
+          {onEdit && (
+            <button
+              type="button"
+              onClick={() => onEdit(rec)}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold transition-colors cursor-pointer"
+              title="Ubah data klien"
+            >
+              <Edit className="w-3.5 h-3.5 text-slate-500" />
+              <span>Ubah</span>
+            </button>
+          )}
+          {onSyncSheets && (
+            <button
+              type="button"
+              onClick={() => onSyncSheets(rec)}
+              disabled={isSyncingSheets}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-teal-50 hover:border-teal-200 hover:text-teal-800 disabled:opacity-60 text-slate-700 text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+              <span className="hidden md:inline">{isSyncingSheets ? 'Mengirim...' : 'Kirim ke Sheets'}</span>
+              <span className="md:hidden">{isSyncingSheets ? '...' : 'Sheets'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onPrint}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#0f2440] hover:bg-[#17345a] text-white text-xs font-semibold transition-colors cursor-pointer"
+          >
+            <Printer className="w-3.5 h-3.5" />
+            <span>Cetak</span>
+          </button>
+          {onDownloadPDF && (
+            <button
+              type="button"
+              onClick={onDownloadPDF}
+              className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>PDF</span>
+            </button>
+          )}
+          {userRole === 'admin' && onDelete && (
+            <button
+              type="button"
+              onClick={() => onDelete(rec.id)}
+              className="min-h-[38px] inline-flex items-center justify-center px-2.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-rose-50 hover:border-rose-200 text-slate-500 hover:text-rose-700 text-xs font-semibold transition-colors cursor-pointer"
+              title="Hapus data klien"
+              aria-label="Hapus data klien"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* BAGIAN 1: IDENTITAS KLIEN */}
+      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="bg-[#0f2440] text-white px-5 py-5 sm:px-6 sm:py-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-4 min-w-0">
+            <div className="w-13 h-13 sm:w-14 sm:h-14 rounded-2xl bg-teal-600/25 border border-teal-400/30 text-teal-200 flex items-center justify-center font-bold text-lg shrink-0">
+              {initials}
+            </div>
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h3 className="text-xl font-bold tracking-tight text-slate-900 truncate">
-                  {rec.namaKlien}
-                </h3>
+                <p className="text-[11px] font-medium text-teal-300">
+                  Bagian 1 · Identitas Klien
+                </p>
                 {rec.isHighPriority && (
-                  <span className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-rose-50 text-rose-700 border border-rose-200">
+                  <span className="px-2 py-0.5 text-[11px] font-semibold rounded-md bg-rose-500/20 text-rose-100 border border-rose-400/40">
                     Prioritas Tinggi
                   </span>
                 )}
               </div>
-              <div className="text-xs text-slate-600 mt-1.5 flex items-center gap-x-2 gap-y-1 flex-wrap tabular-nums">
-                <span className="font-medium text-slate-800">{rec.pekerjaanKrt || 'Tidak bekerja'}</span>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-white mt-1 break-words">
+                {rec.namaKlien}
+              </h2>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300 mt-1.5 tabular-nums">
+                <span className="inline-flex items-center gap-1">
+                  <Briefcase className="w-3.5 h-3.5 text-teal-300/80" />
+                  {rec.pekerjaanKrt || 'Tidak bekerja'}
+                </span>
                 {rec.noTelpon && (
-                  <>
-                    <span className="text-slate-300">·</span>
-                    <span>{rec.noTelpon}</span>
-                  </>
+                  <span className="inline-flex items-center gap-1">
+                    <Phone className="w-3.5 h-3.5 text-teal-300/80" />
+                    {rec.noTelpon}
+                  </span>
                 )}
                 {rec.nik && (
-                  <>
-                    <span className="text-slate-300">·</span>
-                    <span title="Nomor Induk Kependudukan">NIK {rec.nik}</span>
-                  </>
+                  <span>NIK {rec.nik}</span>
                 )}
               </div>
             </div>
+          </div>
 
-            <span className={`px-2.5 py-1 text-xs font-semibold rounded-md border shrink-0 self-start ${getStatusClass(rec.status)}`}>
+          <div className="flex flex-row md:flex-col items-center md:items-end justify-between gap-2 shrink-0 pt-3 md:pt-0 border-t md:border-t-0 border-white/10">
+            <span className="text-[11px] text-slate-400">Status Kesejahteraan</span>
+            <span className={`px-3 py-1 text-xs font-semibold rounded-lg border ${getStatusClass(rec.status)}`}>
               {rec.status || 'Miskin'}
             </span>
           </div>
-
-          <p className="text-xs text-slate-500 mt-3 pt-3 border-t border-slate-100 flex items-start gap-2 leading-relaxed">
-            <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0 mt-0.5" />
-            <span>
-              {rec.alamatKlien}, Kel. {rec.kelurahan}, Kec. {rec.kecamatan}
-            </span>
-          </p>
         </div>
-      </div>
 
-      {/* CARD 2: ASSIGNMENT METADATA */}
-      <div
-        id="bento-metadata"
-        className="col-span-1 bg-slate-900 text-white p-6 rounded-2xl border border-slate-800 flex flex-col justify-between"
-      >
-        <div>
-          <p className="text-[11px] font-medium text-teal-300 flex items-center gap-1.5">
-            <UserCheck className="w-3.5 h-3.5" />
-            Fasilitator Lapangan
-          </p>
-          <p className="text-lg font-bold mt-1.5 tracking-tight text-white">
-            {rec.namaFasilitator || '-'}
-          </p>
-        </div>
-        <div className="mt-6 pt-4 border-t border-slate-800">
-          <p className="text-[11px] font-medium text-slate-400 flex items-center gap-1.5">
-            <Calendar className="w-3.5 h-3.5" />
-            Waktu Pencatatan
-          </p>
-          <p className="text-sm font-medium mt-1 text-slate-200 tabular-nums">
-            {rec.hariTanggal || '-'}
-          </p>
-        </div>
-      </div>
-
-      {/* CARD 3: VERIFICATION STATUS & DOCUMENTATION */}
-      <div
-        id="bento-visit-verification"
-        className="col-span-1 md:col-span-3 bg-white p-6 rounded-2xl border border-slate-200 flex flex-col lg:flex-row gap-6 items-stretch"
-      >
-        <div className="flex-1 flex flex-col justify-between min-w-0">
-          <div>
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-4 border-b border-slate-100 mb-4">
-              <div>
-                <h4 className="text-sm font-bold text-slate-900">
-                  Dokumentasi Hasil Verifikasi
-                </h4>
-                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
-                  Kelengkapan bukti lapangan · {photoStatusText}
-                </p>
-              </div>
-
-              <span
-                className={`px-2.5 py-1 text-xs font-semibold rounded-md border inline-flex items-center gap-1.5 self-start sm:self-center ${
-                  isVerified
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : isReverify
-                      ? 'bg-amber-50 text-amber-800 border-amber-200'
-                      : 'bg-slate-100 text-slate-700 border-slate-200'
-                }`}
-              >
-                {isVerified ? (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                    Sudah Dikunjungi
-                  </>
-                ) : isReverify ? (
-                  <>
-                    <RefreshCw className="w-3.5 h-3.5 text-amber-600" />
-                    Perlu Verifikasi Ulang
-                  </>
-                ) : (
-                  <>
-                    <Clock className="w-3.5 h-3.5 text-slate-500" />
-                    Belum Dikunjungi
-                  </>
-                )}
-              </span>
+        <div className="p-5 sm:p-6 space-y-6">
+          {/* Address & Key Identity Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+            <div className="sm:col-span-2">
+              <p className="text-[11px] font-semibold text-slate-500 flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-teal-700" />
+                Alamat Lengkap
+              </p>
+              <p className="text-sm font-medium text-slate-900 mt-1.5 leading-relaxed">
+                {rec.alamatKlien || '-'}
+              </p>
+              <p className="text-xs text-slate-500 mt-1">
+                Kelurahan {rec.kelurahan || '-'} · Kecamatan {rec.kecamatan || '-'}
+              </p>
             </div>
-
-            {isVerified ? (
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pb-4 border-b border-slate-100 text-xs">
-                  <div>
-                    <p className="text-[11px] text-slate-500">Tanggal Verifikasi</p>
-                    <p className="text-slate-900 font-semibold mt-0.5 tabular-nums">{rec.tanggalPemeriksaan || rec.hariTanggal || '-'}</p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-slate-500">Nama Pendata</p>
-                    <p className="text-slate-900 font-semibold mt-0.5">{rec.namaPendata || rec.namaFasilitator || 'Petugas SLRT'}</p>
-                  </div>
-                  <div>
-                    <p className="text-[11px] text-slate-500">Sumber Input</p>
-                    <p className="text-slate-900 font-semibold mt-0.5">
-                      {rec.diinputOleh === 'Warga' ? 'Mandiri Warga' : 'Admin Dinsos'}
-                    </p>
-                  </div>
-                </div>
-
-                <div>
-                  <p className="text-[11px] font-medium text-slate-500 mb-1.5">Catatan Fasilitator</p>
-                  <p className="text-xs text-slate-700 leading-relaxed bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
-                    {catatan || 'Telah diverifikasi sesuai standar operasional SLRT Dinas Sosial Kota Tanjungbalai.'}
-                  </p>
-                </div>
-
-                {(rec.latitude || rec.longitude) && (
-                  <div className="flex items-center justify-between gap-3 flex-wrap pt-1 text-xs">
-                    <div className="text-slate-600 tabular-nums">
-                      <span className="text-slate-500 mr-1.5">Koordinat GPS:</span>
-                      <span className="font-medium text-slate-900">
-                        {rec.latitude || '-'}, {rec.longitude || '-'}
-                      </span>
-                    </div>
-                    <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${rec.latitude},${rec.longitude}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-teal-700 rounded-lg text-xs font-medium transition-colors"
-                    >
-                      <span>Buka di Google Maps</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  </div>
-                )}
-
-                {userRole === 'admin' && onMarkReverification && (
-                  <div className="mt-4 pt-4 border-t border-slate-100 flex flex-col gap-2.5">
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900">
-                        Minta Verifikasi Ulang
-                      </p>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        Tambahkan catatan perbaikan jika dokumentasi atau data lapangan belum lengkap.
-                      </p>
-                    </div>
-                    <textarea
-                      placeholder="Contoh: Foto depan rumah buram atau dokumen KK kurang jelas..."
-                      value={reverifyNote}
-                      onChange={(e) => {
-                        setReverifyNote(e.target.value);
-                        if (reverifyError) setReverifyError('');
-                      }}
-                      className="w-full bg-white border border-slate-300 text-xs p-2.5 rounded-lg outline-none focus:border-teal-700 text-slate-800 resize-none"
-                      rows={2}
-                    />
-                    {reverifyError && (
-                      <p className="text-xs text-rose-600 font-medium">{reverifyError}</p>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!reverifyNote.trim()) {
-                          setReverifyError('Isi alasan atau catatan perbaikan terlebih dahulu.');
-                          return;
-                        }
-                        onMarkReverification(rec, reverifyNote.trim());
-                        setReverifyNote('');
-                        setReverifyError('');
-                      }}
-                      className="self-end px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer"
-                    >
-                      Kirim Permintaan Verifikasi Ulang
-                    </button>
-                  </div>
-                )}
-              </div>
-            ) : isReverify ? (
-              <div className="space-y-3 text-xs">
-                <p className="text-slate-700 leading-relaxed">
-                  Klien ini ditandai oleh <strong className="text-slate-900">Admin Dinas Sosial</strong> untuk verifikasi ulang lapangan karena data atau dokumentasi sebelumnya perlu dilengkapi.
-                </p>
-                {(() => {
-                  const latestReverify = [...(rec.statusHistory || [])]
-                    .reverse()
-                    .find(h => h.status === 'Perlu Verifikasi Ulang');
-                  if (!latestReverify) return null;
-                  return (
-                    <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl">
-                      <p className="text-[11px] font-semibold text-amber-800 mb-1">Instruksi perbaikan dari Admin</p>
-                      <p className="text-xs text-amber-950 leading-relaxed">
-                        &ldquo;{latestReverify.note}&rdquo;
-                      </p>
-                    </div>
-                  );
-                })()}
-              </div>
-            ) : (
-              <div className="text-xs text-slate-600 leading-relaxed space-y-2">
-                <p>
-                  Data rujukan berasal dari <strong className="text-slate-900">{rec.diinputOleh === 'Warga' ? 'Portal Warga' : 'Admin Dinsos'}</strong> dan saat ini menunggu kunjungan verifikasi langsung ke alamat klien.
-                </p>
-                <p className="text-slate-500">
-                  Fasilitator bertugas memeriksa 18 indikator kelayakan serta mengunggah foto KK/KTP dan foto tampak depan rumah.
-                </p>
-              </div>
-            )}
+            <div>
+              <p className="text-[11px] font-semibold text-slate-500">Mewakili Kuasa</p>
+              <p className="text-sm font-semibold text-slate-900 mt-1.5">{rec.namaKuasa || '-'}</p>
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold text-slate-500">ID Data Kunjungan</p>
+              <p className="text-xs font-mono font-medium text-slate-700 mt-2 break-all">{rec.id}</p>
+            </div>
           </div>
 
-          {/* Primary verification CTA */}
-          {!isVerified && userRole === 'facilitator' && onVerifyVisit && (
-            <div className="mt-5 pt-4 border-t border-slate-100">
-              <button
-                type="button"
-                onClick={() => onVerifyVisit(rec)}
-                className="py-2.5 px-4 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 text-xs cursor-pointer"
-              >
-                <Camera className="w-4 h-4" />
-                <span>{isReverify ? 'Mulai Verifikasi Ulang' : 'Mulai Verifikasi Lapangan'}</span>
-              </button>
+          {/* Economy & Housing + Documents */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-5 border-t border-slate-100">
+            <div className="space-y-3">
+              <h3 className="text-xs font-bold text-slate-900">Kondisi Ekonomi &amp; Hunian</h3>
+              <dl className="divide-y divide-slate-100 text-xs">
+                <div className="flex justify-between py-2 gap-3">
+                  <dt className="text-slate-500">Penghasilan / bulan</dt>
+                  <dd className="font-semibold text-slate-900 text-right tabular-nums">{rec.pendapatanPerbulan || '-'}</dd>
+                </div>
+                <div className="flex justify-between py-2 gap-3">
+                  <dt className="text-slate-500">Status rumah</dt>
+                  <dd className="font-semibold text-slate-900 text-right">{rec.statusRumah || '-'}</dd>
+                </div>
+                <div className="flex justify-between py-2 gap-3">
+                  <dt className="text-slate-500">Penerangan</dt>
+                  <dd className="font-semibold text-slate-900 text-right">{rec.jenisPenerangan || '-'}</dd>
+                </div>
+                <div className="flex justify-between py-2 gap-3">
+                  <dt className="text-slate-500">Fasilitas MCK</dt>
+                  <dd className="font-semibold text-slate-900 text-right">{rec.mck || '-'}</dd>
+                </div>
+              </dl>
             </div>
-          )}
 
-          {isVerified && countPhotos === 0 && onVerifyVisit && (
-            <div className={`mt-5 p-3.5 border rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
-              photoFetchStatus === 'legacy_script'
-                ? 'bg-amber-50 border-amber-200'
-                : 'bg-slate-50 border-slate-200'
-            }`}>
-              <div className="text-xs text-slate-700 leading-relaxed">
-                <p className="font-semibold text-slate-900">
-                  {photoFetchStatus === 'loading'
-                    ? 'Memeriksa lampiran foto di cloud...'
-                    : photoFetchStatus === 'legacy_script'
-                      ? 'Apps Script belum diperbarui'
-                      : photoFetchStatus === 'error'
-                        ? 'Gagal memuat lampiran foto dari cloud'
-                        : 'Foto tidak ditemukan di Google Sheets'}
-                </p>
-                <p className="text-slate-600 mt-0.5">
-                  {photoFetchStatus === 'loading'
-                    ? 'Sedang mengambil berkas foto dari Google Sheets untuk data kunjungan ini.'
-                    : photoFetchStatus === 'legacy_script'
-                      ? 'Skrip Google Apps Script yang aktif belum mendukung pengambilan foto per-data. Buka menu Panduan untuk memperbarui & Deploy Versi Baru.'
-                      : photoFetchStatus === 'error'
-                        ? 'Koneksi ke server Google Sheets sedang sibuk. Coba muat ulang beberapa saat lagi atau unggah foto susulan.'
-                        : 'Kolom foto pada Google Sheets masih kosong untuk data ini. Pastikan fasilitator mengirim ulang foto atau unggah foto susulan.'}
+            <div className="lg:col-span-2 flex flex-col gap-4">
+              <div>
+                <h3 className="text-xs font-bold text-slate-900 mb-2">Uraian Pengaduan &amp; Masalah Klien</h3>
+                <p className="text-sm text-slate-700 leading-relaxed bg-slate-50 border border-slate-200/80 rounded-xl p-4 whitespace-pre-wrap">
+                  {rec.jenisPengaduan || 'Tidak ada uraian keluhan tertulis.'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => onVerifyVisit(rec)}
-                className="shrink-0 px-3.5 py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5 self-start sm:self-center"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                <span>Unggah Foto</span>
-              </button>
-            </div>
-          )}
 
-          {!isVerified && userRole !== 'facilitator' && onVerifyVisit && (
-            <div className="mt-5 pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <span className="text-xs text-slate-500">
-                Gunakan peran Fasilitator untuk verifikasi lapangan, atau input langsung sebagai Admin.
-              </span>
-              <button
-                type="button"
-                onClick={() => onVerifyVisit(rec)}
-                className="shrink-0 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-lg text-xs transition-colors cursor-pointer flex items-center gap-1.5"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                <span>Input Verifikasi</span>
-              </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-500 mb-1.5">Layanan yang Diusulkan</p>
+                  <p className="text-xs font-semibold text-teal-800 leading-relaxed">
+                    {(rec.jenisLayanan || '-').split(',').map(s => s.trim()).filter(Boolean).join(' · ') || '-'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] font-semibold text-slate-500 mb-1.5">Bantuan Sosial Terdaftar</p>
+                  <p className="text-xs font-medium text-slate-800 leading-relaxed">
+                    {rec.bantuanDiterima || 'Belum terdaftar bantuan sosial'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="pt-2 border-t border-slate-100">
+                <p className="text-[11px] font-semibold text-slate-500 mb-2 flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
+                  Lampiran Berkas Kependudukan
+                </p>
+                <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-slate-700">
+                  {docList.length === 0 ? (
+                    <span className="text-slate-400">Tidak ada lampiran dokumen</span>
+                  ) : (
+                    docList.map((doc, idx) => (
+                      <span key={idx} className="inline-flex items-center gap-1.5 font-medium">
+                        <Check className="w-3.5 h-3.5 text-emerald-600" />
+                        {doc}
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {((rec.indikatorSosialEkonomi && rec.indikatorSosialEkonomi.length > 0) ||
+            (rec.kelayakanHuni && rec.kelayakanHuni.length > 0)) && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-5 border-t border-slate-100">
+              {rec.indikatorSosialEkonomi && rec.indikatorSosialEkonomi.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 mb-2.5">Indikator Kerentanan Sosial</h4>
+                  <ul className="space-y-1.5">
+                    {rec.indikatorSosialEkonomi.map((kriteria, idx) => (
+                      <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 leading-snug">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                        <span>{kriteria}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {rec.kelayakanHuni && rec.kelayakanHuni.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-bold text-slate-900 mb-2.5">Kondisi Fisik Hunian</h4>
+                  <ul className="space-y-1.5">
+                    {rec.kelayakanHuni.map((kriteria, idx) => (
+                      <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 leading-snug">
+                        <Home className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                        <span>{kriteria}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </div>
           )}
         </div>
+      </section>
 
-        {/* Right: 3-Slot Photo Proof Column */}
-        <div className="w-full lg:w-[240px] shrink-0 lg:border-l lg:border-slate-100 lg:pl-6 flex flex-col gap-3">
-          <h5 className="text-xs font-semibold text-slate-900">
-            Berkas &amp; Foto Lapangan
-          </h5>
+      {/* BAGIAN 2: STATUS KUNJUNGAN */}
+      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div>
+            <p className="text-[11px] font-medium text-teal-700">Bagian 2</p>
+            <h3 className="text-base font-bold text-slate-900 mt-0.5">Status Kunjungan</h3>
+          </div>
+          <span
+            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 self-start sm:self-center ${
+              isVerified
+                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                : isReverify
+                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                  : 'bg-slate-100 text-slate-700 border-slate-200'
+            }`}
+          >
+            {isVerified ? (
+              <>
+                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                Sudah Dikunjungi
+              </>
+            ) : isReverify ? (
+              <>
+                <RefreshCw className="w-4 h-4 text-amber-600" />
+                Perlu Verifikasi Ulang
+              </>
+            ) : (
+              <>
+                <Clock className="w-4 h-4 text-slate-500" />
+                Menunggu Kunjungan
+              </>
+            )}
+          </span>
+        </div>
 
-          {[
-            { label: 'Foto KK / KTP', url: fotoKk, title: 'Dokumentasi Berkas KK / KTP', icon: FileText },
-            { label: 'Foto Depan Rumah', url: fotoRumah, title: 'Dokumentasi Depan Rumah', icon: Home },
-            { label: 'Foto Kontrol Kunjungan', url: fotoOps, title: 'Dokumentasi Kontrol Lapangan', icon: Camera }
-          ].map((slot) => {
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-5">
+          <div>
+            <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-slate-400" />
+              Tanggal Kunjungan
+            </p>
+            <p className="text-sm font-semibold text-slate-900 mt-1.5 tabular-nums">
+              {rec.tanggalPemeriksaan || rec.hariTanggal || '-'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5">
+              <UserCheck className="w-3.5 h-3.5 text-slate-400" />
+              Nama Petugas / Pendata
+            </p>
+            <p className="text-sm font-semibold text-slate-900 mt-1.5">
+              {rec.namaPendata || rec.namaFasilitator || 'Petugas SLRT'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-slate-500">Sumber Input</p>
+            <p className="text-sm font-semibold text-slate-900 mt-1.5">
+              {rec.diinputOleh === 'Warga' ? 'Portal Mandiri Warga' : 'Admin Dinsos'}
+            </p>
+          </div>
+          <div>
+            <p className="text-[11px] font-medium text-slate-500 flex items-center gap-1.5">
+              <ImageIcon className="w-3.5 h-3.5 text-slate-400" />
+              Status Dokumentasi
+            </p>
+            <p className={`text-sm font-semibold mt-1.5 tabular-nums ${countPhotos > 0 ? 'text-emerald-700' : 'text-amber-700'}`}>
+              {photoStatusText}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* BAGIAN 3: DOKUMENTASI HASIL VERIFIKASI */}
+      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div>
+            <p className="text-[11px] font-medium text-teal-700">Bagian 3</p>
+            <h3 className="text-base font-bold text-slate-900 mt-0.5">Dokumentasi Hasil Verifikasi</h3>
+          </div>
+          {onVerifyVisit && (
+            <button
+              type="button"
+              onClick={() => onVerifyVisit(rec)}
+              className="min-h-[40px] px-4 py-2 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-xl text-xs transition-colors inline-flex items-center justify-center gap-2 cursor-pointer self-start sm:self-center active:scale-[0.98]"
+            >
+              <Camera className="w-4 h-4" />
+              <span>
+                {isVerified ? 'Perbarui Verifikasi & Foto' : isReverify ? 'Mulai Verifikasi Ulang' : 'Mulai Verifikasi Lapangan'}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-5">
+          <div className="lg:col-span-2 space-y-2">
+            <p className="text-xs font-semibold text-slate-700">Catatan Fasilitator</p>
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 text-sm text-slate-700 leading-relaxed min-h-[88px]">
+              {isVerified
+                ? (catatan || 'Telah diverifikasi sesuai standar operasional SLRT Dinas Sosial Kota Tanjungbalai.')
+                : isReverify
+                  ? 'Kunjungan ini sedang menunggu verifikasi ulang lapangan oleh petugas fasilitator.'
+                  : 'Belum ada catatan hasil verifikasi lapangan. Data masih menunggu kunjungan langsung ke alamat klien.'}
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <p className="text-xs font-semibold text-slate-700">Koordinat GPS Lapangan</p>
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 flex flex-col gap-3">
+              {rec.latitude || rec.longitude ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3 text-xs tabular-nums">
+                    <div>
+                      <span className="text-[11px] text-slate-500 block">Latitude</span>
+                      <span className="font-mono font-semibold text-slate-900 mt-0.5 block">{rec.latitude || '-'}</span>
+                    </div>
+                    <div>
+                      <span className="text-[11px] text-slate-500 block">Longitude</span>
+                      <span className="font-mono font-semibold text-slate-900 mt-0.5 block">{rec.longitude || '-'}</span>
+                    </div>
+                  </div>
+                  <a
+                    href={`https://www.google.com/maps/search/?api=1&query=${rec.latitude},${rec.longitude}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="min-h-[40px] w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-[#0f2440] hover:bg-[#17345a] text-white rounded-lg text-xs font-semibold transition-colors"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-teal-300" />
+                    <span>Buka di Google Maps</span>
+                    <ExternalLink className="w-3.5 h-3.5 opacity-80" />
+                  </a>
+                </>
+              ) : (
+                <div className="text-xs text-slate-500 leading-relaxed flex items-start gap-2">
+                  <Info className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
+                  <span>Koordinat GPS otomatis terekam saat petugas mengambil foto lapangan menggunakan kamera verifikasi.</span>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* BAGIAN 4: BERKAS DAN FOTO LAPANGAN */}
+      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100">
+          <div>
+            <p className="text-[11px] font-medium text-teal-700">Bagian 4</p>
+            <h3 className="text-base font-bold text-slate-900 mt-0.5">Berkas dan Foto Lapangan</h3>
+            <p className="text-xs text-slate-500 mt-0.5 tabular-nums">{photoStatusText} · Ketuk foto untuk memperbesar</p>
+          </div>
+          {onVerifyVisit && (
+            <button
+              type="button"
+              onClick={() => onVerifyVisit(rec)}
+              className="min-h-[40px] px-4 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 font-semibold rounded-xl text-xs transition-colors inline-flex items-center justify-center gap-2 cursor-pointer self-start sm:self-center"
+            >
+              <Camera className="w-4 h-4 text-teal-700" />
+              <span>{countPhotos > 0 ? 'Perbarui Foto' : 'Unggah Foto'}</span>
+            </button>
+          )}
+        </div>
+
+        {isVerified && countPhotos === 0 && (
+          <div className={`mt-4 p-4 border rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            photoFetchStatus === 'legacy_script'
+              ? 'bg-amber-50 border-amber-200'
+              : 'bg-slate-50 border-slate-200'
+          }`}>
+            <div className="text-xs text-slate-700 leading-relaxed">
+              <p className="font-semibold text-slate-900">
+                {photoFetchStatus === 'loading'
+                  ? 'Memeriksa lampiran foto di cloud...'
+                  : photoFetchStatus === 'legacy_script'
+                    ? 'Apps Script belum diperbarui'
+                    : photoFetchStatus === 'error'
+                      ? 'Gagal memuat lampiran foto dari cloud'
+                      : 'Foto tidak ditemukan di Google Sheets'}
+              </p>
+              <p className="text-slate-600 mt-0.5">
+                {photoFetchStatus === 'loading'
+                  ? 'Sedang mengambil berkas foto dari Google Sheets untuk data kunjungan ini.'
+                  : photoFetchStatus === 'legacy_script'
+                    ? 'Skrip Google Apps Script yang aktif belum mendukung pengambilan foto per-data. Buka menu Panduan untuk memperbarui & Deploy Versi Baru.'
+                    : photoFetchStatus === 'error'
+                      ? 'Koneksi ke server Google Sheets sedang sibuk. Coba muat ulang beberapa saat lagi atau unggah foto susulan.'
+                      : 'Kolom foto pada Google Sheets masih kosong untuk data ini. Pastikan fasilitator mengirim ulang foto atau unggah foto susulan.'}
+              </p>
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-5">
+          {photoSlots.map((slot) => {
             const SlotIcon = slot.icon;
             const resolvedUrl = slot.url ? getSafeBase64Url(slot.url) : '';
             const isFailed = resolvedUrl ? Boolean(failedUrls[resolvedUrl]) : false;
+
             return (
-              <div key={slot.label} className="space-y-1">
-                <span className="text-[11px] text-slate-500 block">{slot.label}</span>
+              <div key={slot.label} className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900">{slot.label}</h4>
+                    <p className="text-[11px] text-slate-500">{slot.desc}</p>
+                  </div>
+                </div>
+
                 {resolvedUrl && !isFailed ? (
-                  <div
+                  <button
+                    type="button"
                     onClick={() => setPreviewPhotoModal({ url: resolvedUrl, title: slot.title })}
-                    className="h-20 bg-slate-100 rounded-lg overflow-hidden border border-slate-200 relative group cursor-zoom-in hover:border-teal-600 transition-colors"
+                    className="aspect-[4/3] w-full bg-slate-100 rounded-xl overflow-hidden border border-slate-200 relative group cursor-zoom-in hover:border-teal-600 transition-colors focus:outline-none"
                   >
                     <img
                       src={resolvedUrl}
@@ -425,317 +595,204 @@ export default function BentoRecordDetails({
                       onError={() => setFailedUrls(prev => ({ ...prev, [resolvedUrl]: true }))}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
-                    <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/30 transition-colors flex items-center justify-center">
-                      <ZoomIn className="w-4 h-4 text-white opacity-0 group-hover:opacity-100 transition-opacity" />
+                    <div className="absolute inset-0 bg-slate-900/0 group-hover:bg-slate-900/35 transition-colors flex items-center justify-center">
+                      <span className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900/80 text-white text-xs font-medium">
+                        <ZoomIn className="w-3.5 h-3.5" />
+                        Perbesar
+                      </span>
                     </div>
-                  </div>
+                  </button>
                 ) : resolvedUrl && isFailed ? (
                   <a
                     href={slot.url.startsWith('http') ? slot.url : resolvedUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="w-full h-14 bg-amber-50 rounded-lg border border-amber-200 flex items-center justify-center gap-1.5 text-amber-800 text-[11px] font-medium hover:bg-amber-100 transition-colors px-2 text-center"
+                    className="aspect-[4/3] w-full bg-amber-50 rounded-xl border border-amber-200 flex flex-col items-center justify-center gap-2 text-amber-800 text-xs font-semibold hover:bg-amber-100 transition-colors p-4 text-center"
                   >
-                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Buka tautan foto</span>
+                    <ExternalLink className="w-5 h-5" />
+                    <span>Buka tautan foto langsung</span>
+                    <span className="text-[11px] font-normal text-amber-700">Pratinjau tidak dapat dimuat di browser ini</span>
                   </a>
                 ) : (
                   <button
                     type="button"
                     onClick={() => onVerifyVisit && onVerifyVisit(rec)}
-                    className={`w-full h-14 bg-slate-50 rounded-lg border border-dashed border-slate-300 flex items-center justify-center gap-2 text-slate-500 text-[11px] ${
+                    className={`aspect-[4/3] w-full bg-slate-50 rounded-xl border border-dashed border-slate-300 flex flex-col items-center justify-center gap-2 text-slate-500 text-xs p-4 text-center ${
                       onVerifyVisit ? 'cursor-pointer hover:border-teal-600 hover:text-teal-700 hover:bg-teal-50/40 transition-colors' : ''
                     }`}
                   >
-                    <SlotIcon className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{onVerifyVisit ? 'Unggah foto' : 'Belum tersedia'}</span>
+                    <SlotIcon className="w-6 h-6 text-slate-400" />
+                    <span className="font-semibold">{onVerifyVisit ? 'Unggah foto' : 'Belum tersedia'}</span>
+                    <span className="text-[11px] text-slate-400">Belum ada lampiran tersimpan</span>
                   </button>
                 )}
               </div>
             );
           })}
+        </div>
+      </section>
 
-          {onVerifyVisit && (
+      {/* BAGIAN 5: VERIFIKASI ULANG & RIWAYAT TINDAK LANJUT */}
+      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-6">
+        <div className="pb-4 border-b border-slate-100">
+          <p className="text-[11px] font-medium text-teal-700">Bagian 5</p>
+          <h3 className="text-base font-bold text-slate-900 mt-0.5">Verifikasi Ulang &amp; Riwayat Tindak Lanjut</h3>
+        </div>
+
+        {isReverify && latestReverify && (
+          <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl flex items-start gap-3">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <div className="text-xs">
+              <p className="font-semibold text-amber-900">Instruksi perbaikan dari Admin</p>
+              <p className="text-amber-950 leading-relaxed mt-1">&ldquo;{latestReverify.note}&rdquo;</p>
+              <p className="text-[11px] text-amber-700 mt-1.5 tabular-nums">
+                Oleh {latestReverify.updatedBy || 'Admin'} · {latestReverify.timestamp}
+              </p>
+            </div>
+          </div>
+        )}
+
+        {userRole === 'admin' && isVerified && onMarkReverification && (
+          <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 sm:p-5 flex flex-col gap-3">
+            <div>
+              <h4 className="text-sm font-bold text-slate-900">Minta Verifikasi Ulang</h4>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Kirim catatan perbaikan kepada fasilitator jika dokumentasi atau data lapangan belum lengkap.
+              </p>
+            </div>
+            <textarea
+              placeholder="Contoh: Foto depan rumah buram atau dokumen KK kurang jelas..."
+              value={reverifyNote}
+              onChange={(e) => {
+                setReverifyNote(e.target.value);
+                if (reverifyError) setReverifyError('');
+                if (reverifySent) setReverifySent(false);
+              }}
+              className="w-full bg-white border border-slate-300 text-xs sm:text-sm p-3 rounded-xl outline-none focus:border-teal-700 text-slate-800 resize-none"
+              rows={3}
+            />
+            {reverifyError && (
+              <p className="text-xs text-rose-600 font-medium">{reverifyError}</p>
+            )}
+            {reverifySent && (
+              <p className="text-xs text-emerald-700 font-medium">Permintaan verifikasi ulang berhasil dikirim.</p>
+            )}
             <button
               type="button"
-              onClick={() => onVerifyVisit(rec)}
-              className="mt-1 w-full py-2 px-3 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-medium rounded-lg text-xs transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              onClick={() => {
+                if (!reverifyNote.trim()) {
+                  setReverifyError('Isi alasan atau catatan perbaikan terlebih dahulu.');
+                  return;
+                }
+                onMarkReverification(rec, reverifyNote.trim());
+                setReverifyNote('');
+                setReverifyError('');
+                setReverifySent(true);
+              }}
+              className="min-h-[42px] sm:self-end px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-semibold rounded-xl text-xs transition-colors cursor-pointer active:scale-[0.98]"
             >
-              <Camera className="w-3.5 h-3.5 text-teal-700" />
-              <span>{countPhotos > 0 ? 'Perbarui Foto' : 'Unggah Foto'}</span>
+              Kirim Permintaan Verifikasi Ulang
             </button>
-          )}
-        </div>
-      </div>
+          </div>
+        )}
 
-      {/* CARD 4: SOCIAL & ECONOMY */}
-      <div
-        id="bento-economy"
-        className="col-span-1 md:row-span-2 bg-white p-6 rounded-2xl border border-slate-200 flex flex-col justify-between"
-      >
         <div>
-          <div className="flex items-center justify-between pb-3 border-b border-slate-100 mb-4">
-            <h4 className="text-sm font-bold text-slate-900">
-              Ekonomi &amp; Hunian
-            </h4>
-            <span className="text-[11px] text-slate-500 tabular-nums">18 indikator</span>
-          </div>
-
-          <div className="divide-y divide-slate-100 text-xs">
-            <div className="flex justify-between items-center py-2.5 gap-3">
-              <span className="text-slate-500">Penghasilan / bulan</span>
-              <span className="font-semibold text-slate-900 text-right tabular-nums">{rec.pendapatanPerbulan || '-'}</span>
-            </div>
-            <div className="flex justify-between items-center py-2.5 gap-3">
-              <span className="text-slate-500">Kepemilikan rumah</span>
-              <span className="font-semibold text-slate-900 text-right">{rec.statusRumah || '-'}</span>
-            </div>
-            <div className="flex justify-between items-center py-2.5 gap-3">
-              <span className="text-slate-500">Listrik / penerangan</span>
-              <span className="font-semibold text-slate-900 text-right truncate max-w-[160px]" title={rec.jenisPenerangan}>
-                {rec.jenisPenerangan || '-'}
-              </span>
-            </div>
-            <div className="flex justify-between items-center py-2.5 gap-3">
-              <span className="text-slate-500">Fasilitas MCK</span>
-              <span className="font-semibold text-slate-900 text-right truncate max-w-[160px]" title={rec.mck}>
-                {rec.mck || '-'}
-              </span>
-            </div>
-          </div>
-
-          {rec.indikatorSosialEkonomi && rec.indikatorSosialEkonomi.length > 0 && (
-            <div className="mt-4 pt-4 border-t border-slate-100">
-              <p className="text-[11px] font-semibold text-slate-600 mb-2">Indikator Kerentanan Sosial</p>
-              <ul className="space-y-1.5">
-                {rec.indikatorSosialEkonomi.map((kriteria, idx) => (
-                  <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 leading-snug">
-                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
-                    <span>{kriteria}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {rec.kelayakanHuni && rec.kelayakanHuni.length > 0 && (
-            <div className="mt-4 pt-4 border-t border-slate-100">
-              <p className="text-[11px] font-semibold text-slate-600 mb-2">Kondisi Fisik Hunian</p>
-              <ul className="space-y-1.5">
-                {rec.kelayakanHuni.map((kriteria, idx) => (
-                  <li key={idx} className="flex items-start gap-2 text-xs text-slate-700 leading-snug">
-                    <Home className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
-                    <span>{kriteria}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-
-        <div className="mt-6 pt-4 border-t border-slate-100">
-          <p className="text-[11px] text-slate-500">Mewakili Kuasa</p>
-          <p className="text-sm font-semibold text-slate-900 mt-0.5">{rec.namaKuasa || '-'}</p>
-        </div>
-      </div>
-
-      {/* CARD 5: COMPLAINT & SERVICE REFERRAL */}
-      <div
-        id="bento-complaint"
-        className="col-span-1 md:col-span-2 md:row-span-2 bg-white p-6 rounded-2xl border border-slate-200 flex flex-col justify-between"
-      >
-        <div>
-          <h4 className="text-sm font-bold text-slate-900 pb-3 border-b border-slate-100 mb-4">
-            Uraian Pengaduan &amp; Masalah Klien
+          <h4 className="text-xs font-bold text-slate-900 flex items-center gap-2 mb-4">
+            <Clock className="w-4 h-4 text-teal-700" />
+            Riwayat Status &amp; Proses Verifikasi
           </h4>
-          <p className="text-[11px] font-medium text-slate-500 mb-1.5">
-            Ringkasan keluhan hasil pendataan
-          </p>
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200/80">
-            <p className="text-slate-700 text-sm leading-relaxed whitespace-pre-wrap">
-              {rec.jenisPengaduan || 'Tidak ada uraian keluhan tertulis.'}
-            </p>
-          </div>
-        </div>
+          <div className="relative border-l border-slate-200 ml-2.5 pl-6 space-y-5">
+            {rec.statusHistory && rec.statusHistory.length > 0 ? (
+              rec.statusHistory.map((step, idx) => {
+                const isCreated = step.status === 'Dibuat';
+                const isAssigned = step.status === 'Ditugaskan';
+                const isDone = step.status === 'Diverifikasi';
+                const isRev = step.status === 'Perlu Verifikasi Ulang';
 
-        <div className="mt-5 pt-4 border-t border-slate-100">
-          <p className="text-[11px] font-medium text-slate-500 mb-2">
-            Layanan yang Diusulkan
-          </p>
-          <div className="flex gap-2 flex-wrap">
-            {(rec.jenisLayanan || '-').split(',').map((layanan, i) => (
-              <span
-                key={i}
-                className="px-3 py-1 bg-teal-50 text-teal-800 border border-teal-200 rounded-md text-xs font-medium"
-              >
-                {layanan.trim()}
-              </span>
-            ))}
-          </div>
-        </div>
-      </div>
+                const dotColor = isDone
+                  ? 'bg-emerald-600'
+                  : isRev
+                    ? 'bg-amber-500'
+                    : isAssigned
+                      ? 'bg-teal-700'
+                      : isCreated
+                        ? 'bg-[#0f2440]'
+                        : 'bg-slate-400';
 
-      {/* CARD 6: DOCUMENTS & ACTIVE AID */}
-      <div
-        id="bento-documents"
-        className="col-span-1 md:col-span-2 bg-white p-6 rounded-2xl border border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-6"
-      >
-        <div className="flex-1 min-w-0">
-          <h4 className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-teal-700" />
-            Lampiran Berkas Kependudukan
-          </h4>
-          <div className="flex gap-x-4 gap-y-1.5 mt-2.5 flex-wrap text-xs text-slate-700">
-            {docList.length === 0 ? (
-              <span className="text-slate-400">Tidak ada lampiran dokumen</span>
+                return (
+                  <div key={idx} className="relative">
+                    <div className={`absolute -left-[29.5px] top-1.5 w-2.5 h-2.5 rounded-full ring-4 ring-white ${dotColor}`} />
+                    <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-semibold text-slate-900">{step.status}</span>
+                        <span className="text-[11px] text-slate-400 tabular-nums">{step.timestamp}</span>
+                      </div>
+                      <span className="text-[11px] text-slate-500">
+                        Oleh <strong className="font-medium text-slate-700">{step.updatedBy || 'Sistem'}</strong>
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed mt-1">
+                      {step.note || 'Status diperbarui tanpa catatan tambahan.'}
+                    </p>
+                  </div>
+                );
+              })
             ) : (
-              docList.map((doc, idx) => (
-                <span key={idx} className="inline-flex items-center gap-1 font-medium">
-                  <Check className="w-3.5 h-3.5 text-emerald-600" />
-                  {doc}
-                </span>
-              ))
+              <p className="text-xs text-slate-400 py-1">
+                Belum ada riwayat perubahan status untuk data ini.
+              </p>
             )}
           </div>
         </div>
+      </section>
 
-        <div className="hidden sm:block w-px h-10 bg-slate-200 shrink-0" />
-
-        <div className="flex-1 min-w-0">
-          <h4 className="text-xs font-semibold text-slate-900">
-            Bantuan Sosial Terdaftar
-          </h4>
-          <p className="text-slate-700 text-xs font-medium mt-2">
-            {rec.bantuanDiterima || 'Belum terdaftar bantuan sosial'}
-          </p>
-        </div>
-      </div>
-
-      {/* CARD 7: DOCUMENT & SYNC ACTIONS */}
-      <div
-        id="bento-actions"
-        className="col-span-1 bg-white p-5 rounded-2xl border border-slate-200 flex flex-col gap-2 justify-center"
-      >
-        <button
-          type="button"
-          onClick={onPrint}
-          className="w-full py-2.5 bg-slate-900 hover:bg-slate-800 text-white font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 text-xs cursor-pointer"
-        >
-          <Printer className="w-3.5 h-3.5" />
-          <span>Cetak Slip Formulir</span>
-        </button>
-
-        {onDownloadPDF && (
+      {/* FORMAT TEKS 18 INDIKATOR (COLLAPSIBLE UTILITY) */}
+      <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
-            onClick={onDownloadPDF}
-            className="w-full py-2.5 bg-teal-700 hover:bg-teal-800 text-white font-semibold rounded-lg transition-colors flex items-center justify-center gap-2 text-xs cursor-pointer"
+            onClick={() => setShowTextPreview(prev => !prev)}
+            className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 hover:text-teal-700 cursor-pointer transition-colors"
           >
-            <Download className="w-3.5 h-3.5" />
-            <span>Unduh Laporan PDF</span>
+            <FileText className="w-4 h-4 text-slate-400" />
+            <span>Pratinjau Format Teks 18 Indikator</span>
+            {showTextPreview ? <ChevronUp className="w-4 h-4 text-slate-400" /> : <ChevronDown className="w-4 h-4 text-slate-400" />}
           </button>
-        )}
 
-        {onSyncSheets && (
           <button
             type="button"
-            onClick={() => onSyncSheets(rec)}
-            disabled={isSyncingSheets}
-            className="w-full py-2 bg-white hover:bg-slate-50 border border-slate-200 disabled:opacity-60 text-slate-800 font-medium rounded-lg transition-colors text-xs flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed"
+            onClick={onCopyFormatList}
+            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 cursor-pointer transition-colors"
           >
-            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700" />
-            <span>{isSyncingSheets ? 'Mengirim...' : 'Kirim ke Google Sheets'}</span>
+            {copiedRecordId === 'list' ? (
+              <Check className="w-3.5 h-3.5 text-emerald-600" />
+            ) : (
+              <Clipboard className="w-3.5 h-3.5 text-slate-400" />
+            )}
+            <span>{copiedRecordId === 'list' ? 'Format tersalin' : 'Salin Format 18 Poin'}</span>
           </button>
+        </div>
+
+        {showTextPreview && (
+          <div className="px-5 pb-5">
+            <div className="max-h-56 bg-[#0a1628] border border-slate-800 rounded-xl p-4 overflow-y-auto block font-mono text-[11px] text-slate-200 select-all whitespace-pre leading-relaxed">
+              {listText}
+            </div>
+          </div>
         )}
-
-        <button
-          type="button"
-          onClick={onCopyFormatList}
-          className="w-full py-2 border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium rounded-lg transition-colors text-xs flex items-center justify-center gap-1.5 cursor-pointer"
-        >
-          {copiedRecordId === 'list' ? (
-            <Check className="w-3.5 h-3.5 text-emerald-600" />
-          ) : (
-            <Clipboard className="w-3.5 h-3.5 text-slate-400" />
-          )}
-          <span>{copiedRecordId === 'list' ? 'Format tersalin' : 'Salin Format 18 Poin'}</span>
-        </button>
-      </div>
-
-      {/* CARD 8: STATUS HISTORY TIMELINE */}
-      <div
-        id="bento-status-history"
-        className="col-span-1 md:col-span-3 bg-white p-6 rounded-2xl border border-slate-200"
-      >
-        <div className="flex items-center gap-2 mb-5 pb-3 border-b border-slate-100">
-          <Clock className="w-4 h-4 text-teal-700" />
-          <h4 className="font-bold text-sm text-slate-900">
-            Riwayat Status &amp; Proses Verifikasi
-          </h4>
-        </div>
-
-        <div className="relative border-l border-slate-200 ml-2.5 pl-6 space-y-5">
-          {rec.statusHistory && rec.statusHistory.length > 0 ? (
-            rec.statusHistory.map((step, idx) => {
-              const isCreated = step.status === 'Dibuat';
-              const isAssigned = step.status === 'Ditugaskan';
-              const isDone = step.status === 'Diverifikasi';
-
-              const dotColor = isDone
-                ? 'bg-emerald-600'
-                : isAssigned
-                  ? 'bg-teal-700'
-                  : isCreated
-                    ? 'bg-slate-900'
-                    : 'bg-slate-400';
-
-              return (
-                <div key={idx} className="relative">
-                  <div className={`absolute -left-[29.5px] top-1.5 w-2.5 h-2.5 rounded-full ring-4 ring-white ${dotColor}`} />
-                  <div className="flex flex-col sm:flex-row sm:items-baseline justify-between gap-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-xs font-semibold text-slate-900">{step.status}</span>
-                      <span className="text-[11px] text-slate-400 tabular-nums">{step.timestamp}</span>
-                    </div>
-                    <span className="text-[11px] text-slate-500">
-                      Oleh <strong className="font-medium text-slate-700">{step.updatedBy || 'Sistem'}</strong>
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-600 leading-relaxed mt-1">
-                    {step.note || 'Status diperbarui tanpa catatan tambahan.'}
-                  </p>
-                </div>
-              );
-            })
-          ) : (
-            <p className="text-xs text-slate-400 py-1">
-              Belum ada riwayat perubahan status untuk data ini.
-            </p>
-          )}
-        </div>
-      </div>
-
-      {/* TEXT PREVIEW */}
-      <div className="col-span-1 md:col-span-3">
-        <p className="text-[11px] font-medium text-slate-500 mb-2">
-          Pratinjau Format Teks 18 Indikator
-        </p>
-        <div className="max-h-28 bg-slate-900 border border-slate-800 rounded-xl p-4 overflow-y-auto block font-mono text-[11px] text-slate-200 select-all whitespace-pre leading-relaxed">
-          {listText}
-        </div>
-      </div>
+      </section>
 
       {/* FULL-SIZE PHOTO LIGHTBOX */}
       {previewPhotoModal && (
         <div
-          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
+          className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn"
           onClick={() => setPreviewPhotoModal(null)}
         >
           <div
-            className="bg-slate-900 border border-slate-800 rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl"
+            className="bg-[#0f2440] border border-slate-700 rounded-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl animate-scaleIn"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-800">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
               <div className="flex items-center gap-2.5 min-w-0">
                 <Camera className="w-4 h-4 text-teal-400 shrink-0" />
                 <h4 className="text-sm font-semibold text-slate-100 truncate">
@@ -748,7 +805,7 @@ export default function BentoRecordDetails({
                   target="_blank"
                   rel="noreferrer"
                   download="dokumentasi_kunjungan.jpg"
-                  className="px-2.5 py-1.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium"
+                  className="min-h-[36px] px-3 py-1.5 text-slate-200 hover:text-white hover:bg-white/10 rounded-lg transition-colors flex items-center gap-1.5 text-xs font-medium"
                   title="Unduh Foto"
                 >
                   <Download className="w-4 h-4" />
@@ -757,7 +814,7 @@ export default function BentoRecordDetails({
                 <button
                   type="button"
                   onClick={() => setPreviewPhotoModal(null)}
-                  className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-lg transition-colors cursor-pointer"
+                  className="min-h-[36px] min-w-[36px] flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/10 rounded-lg transition-colors cursor-pointer"
                   aria-label="Tutup pratinjau"
                 >
                   <X className="w-5 h-5" />
@@ -765,7 +822,7 @@ export default function BentoRecordDetails({
               </div>
             </div>
 
-            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-slate-950/60 min-h-[300px]">
+            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-[#0a1628] min-h-[280px]">
               <img
                 src={previewPhotoModal.url}
                 alt={previewPhotoModal.title}
@@ -774,9 +831,9 @@ export default function BentoRecordDetails({
               />
             </div>
 
-            <div className="px-5 py-3 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400 tabular-nums">
-              <span>Klien: <strong className="text-slate-200">{rec.namaKlien}</strong></span>
-              <span>ID: <strong className="text-slate-200">{rec.id}</strong></span>
+            <div className="px-5 py-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300 tabular-nums">
+              <span>Klien: <strong className="text-white">{rec.namaKlien}</strong></span>
+              <span>ID: <strong className="text-white font-mono">{rec.id}</strong></span>
             </div>
           </div>
         </div>
