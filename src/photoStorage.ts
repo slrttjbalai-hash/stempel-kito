@@ -10,6 +10,9 @@ export interface ArchivePhotoData {
   fotoKkKtp?: string;
   fotoDepanRumah?: string;
   dokumentasiBukti?: string;
+  fotoRuangTamu?: string;
+  fotoKamarMandi?: string;
+  fotoRekeningListrik?: string;
   updatedAt?: number; // Sesuai untuk fungsi pembersihan kedaluwarsa (cleanUpArchive)
 }
 
@@ -89,6 +92,9 @@ export async function loadPhotosToCache(): Promise<void> {
               fotoKkKtp: val.fotoKkKtp || '',
               fotoDepanRumah: val.fotoDepanRumah || '',
               dokumentasiBukti: val.dokumentasiBukti || '',
+              fotoRuangTamu: val.fotoRuangTamu || '',
+              fotoKamarMandi: val.fotoKamarMandi || '',
+              fotoRekeningListrik: val.fotoRekeningListrik || '',
               updatedAt: val.updatedAt || Date.now()
             };
           }
@@ -121,12 +127,18 @@ export async function saveToArchive(id: string, photoData: Partial<ArchivePhotoD
     fotoKkKtp: '',
     fotoDepanRumah: '',
     dokumentasiBukti: '',
+    fotoRuangTamu: '',
+    fotoKamarMandi: '',
+    fotoRekeningListrik: '',
   };
 
   const updated: ArchivePhotoData = {
     fotoKkKtp: photoData.fotoKkKtp !== undefined ? photoData.fotoKkKtp : current.fotoKkKtp,
     fotoDepanRumah: photoData.fotoDepanRumah !== undefined ? photoData.fotoDepanRumah : current.fotoDepanRumah,
     dokumentasiBukti: photoData.dokumentasiBukti !== undefined ? photoData.dokumentasiBukti : current.dokumentasiBukti,
+    fotoRuangTamu: photoData.fotoRuangTamu !== undefined ? photoData.fotoRuangTamu : current.fotoRuangTamu,
+    fotoKamarMandi: photoData.fotoKamarMandi !== undefined ? photoData.fotoKamarMandi : current.fotoKamarMandi,
+    fotoRekeningListrik: photoData.fotoRekeningListrik !== undefined ? photoData.fotoRekeningListrik : current.fotoRekeningListrik,
     updatedAt: Date.now() // Perbarui timestamp waktu perekaman terbaru
   };
 
@@ -192,6 +204,9 @@ export async function getFromArchive(id: string): Promise<ArchivePhotoData | nul
             fotoKkKtp: val.fotoKkKtp || '',
             fotoDepanRumah: val.fotoDepanRumah || '',
             dokumentasiBukti: val.dokumentasiBukti || '',
+            fotoRuangTamu: val.fotoRuangTamu || '',
+            fotoKamarMandi: val.fotoKamarMandi || '',
+            fotoRekeningListrik: val.fotoRekeningListrik || '',
             updatedAt: val.updatedAt || Date.now()
           };
           resolve(photosArchiveCache[id]);

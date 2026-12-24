@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { SLRTRecord, getSafeBase64Url } from '../types';
+import { SLRTRecord, getSafeBase64Url, getStatusKeberadaanMeta } from '../types';
 import {
   ArrowLeft,
   Printer,
@@ -28,8 +28,14 @@ import {
   ChevronDown,
   ChevronUp,
   Image as ImageIcon,
-  Info
+  Info,
+  Sofa,
+  Droplets,
+  Zap,
+  ClipboardCheck,
+  Users
 } from 'lucide-react';
+import { DTSEN_QUESTIONS, DTSEN_SECTIONS } from '../data/dtsenFormSchema';
 
 interface BentoRecordDetailsProps {
   rec: SLRTRecord;
@@ -72,6 +78,7 @@ export default function BentoRecordDetails({
   const [previewPhotoModal, setPreviewPhotoModal] = useState<{ url: string; title: string } | null>(null);
   const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
   const [showTextPreview, setShowTextPreview] = useState(false);
+  const [showDtsenAnswers, setShowDtsenAnswers] = useState(true);
 
   useEffect(() => {
     setFailedUrls({});
@@ -91,10 +98,30 @@ export default function BentoRecordDetails({
   const fotoKk = rec.fotoKkKtp || rec.foto_ktp_url || (rec as any).foto_kk_ktp || (rec as any).fotokkktp || (rec as any).fotoKk || '';
   const fotoRumah = rec.fotoDepanRumah || rec.foto_hunian_url || (rec as any).foto_depan_rumah || (rec as any).fotodepanrumah || (rec as any).fotoRumah || '';
   const fotoOps = rec.dokumentasiBukti || (rec as any).dokumentasibukti || (rec as any).dokumentasi_bukti || (rec as any).dokumentasi || (rec as any).fotoOps || (rec as any).foto_ops || '';
+  const fotoRuangTamu = rec.fotoRuangTamu || rec.verificationForm?.fotoRuangTamu || '';
+  const fotoKamarMandi = rec.fotoKamarMandi || rec.verificationForm?.fotoKamarMandi || '';
+  const fotoRekeningListrik = rec.fotoRekeningListrik || rec.verificationForm?.fotoRekeningListrik || '';
   const catatan = rec.catatanPemeriksa || rec.catatan_pendata || (rec as any).catatanpemeriksa || (rec as any).catatan_pemeriksa || '';
 
-  const countPhotos = [fotoKk, fotoRumah, fotoOps].filter(Boolean).length;
-  const photoStatusText = countPhotos > 0 ? `${countPhotos} dari 3 foto tersedia` : 'Belum ada foto';
+  const statusKeberadaanMeta = getStatusKeberadaanMeta(
+    rec.statusKeberadaan || rec.status_keberadaan || rec.verificationForm?.statusKeberadaan
+  );
+  const isNonFoundStatus = Boolean(statusKeberadaanMeta && statusKeberadaanMeta.value !== 'DITEMUKAN');
+  const hasDtsenExtraPhotos = Boolean(fotoRuangTamu || fotoKamarMandi || fotoRekeningListrik);
+  const showDtsenExtraPhotoSlots = !isNonFoundStatus
+    ? Boolean(rec.verificationForm || hasDtsenExtraPhotos)
+    : hasDtsenExtraPhotos;
+
+  const allPhotosList = isNonFoundStatus
+    ? [fotoOps, fotoKk, fotoRumah, fotoRuangTamu, fotoKamarMandi, fotoRekeningListrik]
+    : [fotoKk, fotoRumah, fotoRuangTamu, fotoKamarMandi, fotoRekeningListrik, fotoOps];
+  const countPhotos = allPhotosList.filter(Boolean).length;
+  const totalSlots = isNonFoundStatus
+    ? Math.max(1, [fotoOps, fotoKk, fotoRumah, fotoRuangTamu, fotoKamarMandi, fotoRekeningListrik].filter(Boolean).length || 1)
+    : (showDtsenExtraPhotoSlots ? 6 : 3);
+  const photoStatusText = countPhotos > 0
+    ? (isNonFoundStatus ? `${countPhotos} foto dokumentasi tersedia` : `${countPhotos} dari ${totalSlots} foto tersedia`)
+    : 'Belum ada foto';
 
   const docList = (rec.dokumen || 'KK, KTP')
     .split(',')
@@ -111,11 +138,27 @@ export default function BentoRecordDetails({
     .map(w => w[0]?.toUpperCase() || '')
     .join('') || 'KL';
 
-  const photoSlots = [
-    { label: 'Foto KTP / KK', desc: 'Dokumen kependudukan klien', url: fotoKk, title: 'Dokumentasi Berkas KTP / KK', icon: FileText },
-    { label: 'Foto Depan Rumah', desc: 'Kondisi tampak depan hunian', url: fotoRumah, title: 'Dokumentasi Depan Rumah', icon: Home },
-    { label: 'Foto Kontrol Kunjungan', desc: 'Bukti kunjungan lapangan petugas', url: fotoOps, title: 'Dokumentasi Kontrol Lapangan', icon: Camera }
-  ];
+  const photoSlots = isNonFoundStatus
+    ? [
+        { label: 'Foto Kunjungan / Kontrol Lapangan', desc: `Bukti kunjungan (${statusKeberadaanMeta?.label || 'Lapangan'})`, url: fotoOps, title: 'Dokumentasi Kunjungan Lapangan', icon: Camera },
+        ...(fotoKk ? [{ label: 'Foto KTP / KK', desc: 'Dokumen kependudukan klien', url: fotoKk, title: 'Dokumentasi Berkas KTP / KK', icon: FileText }] : []),
+        ...(fotoRumah ? [{ label: 'Foto Depan Rumah', desc: 'Kondisi tampak depan hunian', url: fotoRumah, title: 'Dokumentasi Depan Rumah', icon: Home }] : []),
+        ...(fotoRuangTamu ? [{ label: 'Foto Ruang Tamu', desc: 'Kondisi ruang tamu hunian', url: fotoRuangTamu, title: 'Dokumentasi Ruang Tamu (Q65)', icon: Sofa }] : []),
+        ...(fotoKamarMandi ? [{ label: 'Foto Kamar Mandi', desc: 'Kondisi MCK dan sanitasi', url: fotoKamarMandi, title: 'Dokumentasi Kamar Mandi (Q66)', icon: Droplets }] : []),
+        ...(fotoRekeningListrik ? [{ label: 'Foto Rekening Listrik', desc: 'Struk atau meteran PLN', url: fotoRekeningListrik, title: 'Dokumentasi Rekening Listrik (Q67)', icon: Zap }] : [])
+      ]
+    : [
+        { label: 'Foto KTP / KK', desc: 'Dokumen kependudukan klien', url: fotoKk, title: 'Dokumentasi Berkas KTP / KK', icon: FileText },
+        { label: 'Foto Depan Rumah', desc: 'Kondisi tampak depan hunian', url: fotoRumah, title: 'Dokumentasi Depan Rumah', icon: Home },
+        ...(showDtsenExtraPhotoSlots
+          ? [
+              { label: 'Foto Ruang Tamu', desc: 'Kondisi ruang tamu hunian', url: fotoRuangTamu, title: 'Dokumentasi Ruang Tamu (Q65)', icon: Sofa },
+              { label: 'Foto Kamar Mandi', desc: 'Kondisi MCK dan sanitasi', url: fotoKamarMandi, title: 'Dokumentasi Kamar Mandi (Q66)', icon: Droplets },
+              { label: 'Foto Rekening Listrik', desc: 'Struk atau meteran PLN', url: fotoRekeningListrik, title: 'Dokumentasi Rekening Listrik (Q67)', icon: Zap }
+            ]
+          : []),
+        { label: 'Foto Kontrol Kunjungan', desc: 'Bukti kunjungan lapangan petugas', url: fotoOps, title: 'Dokumentasi Kontrol Lapangan', icon: Camera }
+      ];
 
   const latestReverify = [...(rec.statusHistory || [])]
     .reverse()
@@ -383,32 +426,42 @@ export default function BentoRecordDetails({
             <p className="text-[11px] font-medium text-teal-700">Bagian 2</p>
             <h3 className="text-base font-bold text-slate-900 mt-0.5">Status Kunjungan</h3>
           </div>
-          <span
-            className={`px-3 py-1.5 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 self-start sm:self-center ${
-              isVerified
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : isReverify
-                  ? 'bg-amber-50 text-amber-800 border-amber-200'
-                  : 'bg-slate-100 text-slate-700 border-slate-200'
-            }`}
-          >
-            {isVerified ? (
-              <>
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                Sudah Dikunjungi
-              </>
-            ) : isReverify ? (
-              <>
-                <RefreshCw className="w-4 h-4 text-amber-600" />
-                Perlu Verifikasi Ulang
-              </>
-            ) : (
-              <>
-                <Clock className="w-4 h-4 text-slate-500" />
-                Menunggu Kunjungan
-              </>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-center">
+            {statusKeberadaanMeta && (
+              <span
+                className={`px-3 py-1.5 text-xs font-bold rounded-lg border inline-flex items-center gap-1.5 ${statusKeberadaanMeta.badgeClass}`}
+              >
+                <span className={`w-2 h-2 rounded-full ${statusKeberadaanMeta.dotClass}`} />
+                {statusKeberadaanMeta.label}
+              </span>
             )}
-          </span>
+            <span
+              className={`px-3 py-1.5 text-xs font-semibold rounded-lg border inline-flex items-center gap-1.5 ${
+                isVerified
+                  ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                  : isReverify
+                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                    : 'bg-slate-100 text-slate-700 border-slate-200'
+              }`}
+            >
+              {isVerified ? (
+                <>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  Sudah Dikunjungi
+                </>
+              ) : isReverify ? (
+                <>
+                  <RefreshCw className="w-4 h-4 text-amber-600" />
+                  Perlu Verifikasi Ulang
+                </>
+              ) : (
+                <>
+                  <Clock className="w-4 h-4 text-slate-500" />
+                  Menunggu Kunjungan
+                </>
+              )}
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 pt-5">
@@ -471,13 +524,15 @@ export default function BentoRecordDetails({
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-5">
           <div className="lg:col-span-2 space-y-2">
-            <p className="text-xs font-semibold text-slate-700">Catatan Fasilitator</p>
-            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 text-sm text-slate-700 leading-relaxed min-h-[88px]">
-              {isVerified
-                ? (catatan || 'Telah diverifikasi sesuai standar operasional SLRT Dinas Sosial Kota Tanjungbalai.')
-                : isReverify
-                  ? 'Kunjungan ini sedang menunggu verifikasi ulang lapangan oleh petugas fasilitator.'
-                  : 'Belum ada catatan hasil verifikasi lapangan. Data masih menunggu kunjungan langsung ke alamat klien.'}
+            <p className="text-xs font-semibold text-slate-700">Catatan Petugas Lapangan</p>
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 text-sm text-slate-700 leading-relaxed min-h-[88px] whitespace-pre-wrap">
+              {catatan && catatan !== '-'
+                ? catatan
+                : isVerified
+                  ? 'Telah diverifikasi sesuai standar operasional SLRT Dinas Sosial Kota Tanjungbalai.'
+                  : isReverify
+                    ? 'Kunjungan ini sedang menunggu verifikasi ulang lapangan oleh petugas fasilitator.'
+                    : 'Belum ada catatan hasil verifikasi lapangan. Data masih menunggu kunjungan langsung ke alamat klien.'}
             </div>
           </div>
 
@@ -631,6 +686,265 @@ export default function BentoRecordDetails({
           })}
         </div>
       </section>
+
+      {/* HASIL VERIFIKASI KUNJUNGAN FISIK (ADAPTIF BERDASARKAN STATUS KEBERADAAN) */}
+      {(rec.verificationForm || statusKeberadaanMeta) && (
+        <section className="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
+          <div className="p-5 sm:px-6 sm:py-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-medium text-teal-700 flex items-center gap-1.5">
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                {isNonFoundStatus
+                  ? 'Ringkasan Status Keberadaan Keluarga'
+                  : `Formulir Audit Lapangan · ${rec.verificationForm?.formTitle || 'DTSEN DINAS SOSIAL'}`}
+              </p>
+              <h3 className="text-base font-bold text-slate-900 mt-0.5">
+                {isNonFoundStatus
+                  ? `Kunjungan Selesai — ${statusKeberadaanMeta?.label}`
+                  : 'Hasil Verifikasi Kunjungan Fisik'}
+              </h3>
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                {rec.verificationForm?.visitId && (
+                  <>ID Kunjungan: <span className="font-mono font-semibold text-slate-700">{rec.verificationForm.visitId}</span> · </>
+                )}
+                Status Keberadaan:{' '}
+                <span className="font-semibold text-slate-800">
+                  {statusKeberadaanMeta?.label || 'DITEMUKAN'}
+                </span>
+                {rec.verificationForm?.statusPengisian && !isNonFoundStatus && (
+                  <> · <span className="font-semibold text-emerald-700">{rec.verificationForm.statusPengisian}</span></>
+                )}
+              </p>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <button
+                type="button"
+                onClick={onPrint}
+                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#0f2440] hover:bg-[#17345a] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Cetak Laporan
+              </button>
+              {!isNonFoundStatus && rec.verificationForm && (
+                <button
+                  type="button"
+                  onClick={() => setShowDtsenAnswers(prev => !prev)}
+                  className="min-h-[38px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  {showDtsenAnswers ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                  {showDtsenAnswers ? 'Sembunyikan Jawaban' : 'Lihat Jawaban Lengkap'}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="px-5 py-4 sm:px-6 bg-slate-50/60 border-b border-slate-100 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+            <div>
+              <span className="text-slate-500 block">Nama Klien / KK</span>
+              <span className="font-bold text-slate-900 mt-0.5 block">{rec.namaKlien}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Nama Verifikator</span>
+              <span className="font-bold text-slate-900 mt-0.5 block">{rec.verificationForm?.verifierName || rec.namaPendata || '-'}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Tanggal &amp; Waktu Kunjungan</span>
+              <span className="font-semibold text-slate-900 mt-0.5 block tabular-nums">{rec.verificationForm?.verifiedAt || rec.tanggalPemeriksaan || '-'}</span>
+            </div>
+            <div>
+              <span className="text-slate-500 block">Status Keberadaan Keluarga</span>
+              {statusKeberadaanMeta ? (
+                <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 mt-1 rounded-md border text-[11px] font-bold ${statusKeberadaanMeta.badgeClass}`}>
+                  <span className={`w-1.5 h-1.5 rounded-full ${statusKeberadaanMeta.dotClass}`} />
+                  {statusKeberadaanMeta.label}
+                </span>
+              ) : (
+                <span className="font-bold text-emerald-700 mt-0.5 block">{rec.verificationForm?.statusPengisian || 'DITEMUKAN'}</span>
+              )}
+            </div>
+          </div>
+
+          {isNonFoundStatus && (
+            <div className="p-5 sm:p-6 space-y-3">
+              <div className={`p-4 rounded-xl border text-xs leading-relaxed ${statusKeberadaanMeta?.badgeClass || 'bg-slate-50 border-slate-200 text-slate-700'}`}>
+                <p className="font-bold">{statusKeberadaanMeta?.label}</p>
+                <p className="mt-1 opacity-90">{statusKeberadaanMeta?.description}</p>
+                <p className="mt-2 font-medium opacity-85">
+                  Formulir pendataan sosial ekonomi, aset, dan anggota keluarga tidak diisi untuk status ini.
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] font-semibold text-slate-500 mb-1.5">Catatan Petugas Lapangan</p>
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-xs text-slate-800 leading-relaxed whitespace-pre-wrap">
+                  {catatan && catatan !== '-' ? catatan : 'Tidak ada catatan tambahan dari petugas lapangan.'}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {!isNonFoundStatus && rec.verificationForm && showDtsenAnswers && (() => {
+            const vf = rec.verificationForm;
+            if (!vf) return null;
+            const anggotaSection = DTSEN_SECTIONS.find(s => s.id === 'anggota');
+            const anggotaQuestions = DTSEN_QUESTIONS.filter(q => q.sectionId === 'anggota');
+            const savedMembers = Array.isArray(vf.familyMembers) && vf.familyMembers.length > 0
+              ? vf.familyMembers
+              : null;
+            const legacyAnswered = anggotaQuestions.filter(q => (vf.answers[q.id] || '').trim());
+
+            return (
+              <div className="p-5 sm:p-6 space-y-6">
+                {DTSEN_SECTIONS.slice(0, 3).map(sec => {
+                  const secQuestions = DTSEN_QUESTIONS.filter(q => q.sectionId === sec.id);
+                  const answered = secQuestions.filter(q => (vf.answers[q.id] || '').trim());
+                  if (answered.length === 0) return null;
+                  return (
+                    <div key={sec.id} className="space-y-2.5">
+                      <h4 className="text-xs font-bold text-slate-900 border-b border-slate-200 pb-1.5">
+                        {sec.title} ({answered.length}/{secQuestions.length})
+                      </h4>
+                      <dl className="divide-y divide-slate-100 text-xs">
+                        {answered.map(q => {
+                          let val = vf.answers[q.id] || '';
+                          if (q.allowOther && val === 'Yang lain:' && vf.answers[`${q.id}_other`]) {
+                            val = `Yang lain: ${vf.answers[`${q.id}_other`]}`;
+                          }
+                          return (
+                            <div key={q.id} className="py-2 grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4">
+                              <dt className="sm:col-span-6 text-slate-600 leading-snug">
+                                <span className="font-semibold text-slate-500 tabular-nums mr-1">{q.number}.</span>
+                                {q.label}
+                              </dt>
+                              <dd className="sm:col-span-6 sm:text-right font-semibold text-slate-900 leading-snug break-words">
+                                {val}
+                              </dd>
+                            </div>
+                          );
+                        })}
+                      </dl>
+                    </div>
+                  );
+                })}
+
+                {/* Bagian 4: Data Anggota Keluarga (Multi-Anggota / Fallback Legacy) */}
+                {savedMembers ? (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-1.5">
+                      <h4 className="text-xs font-bold text-slate-900 inline-flex items-center gap-1.5">
+                        <Users className="w-3.5 h-3.5 text-teal-700" />
+                        {anggotaSection?.title || 'Keterangan Anggota Keluarga'} ({savedMembers.length} orang)
+                      </h4>
+                      <span className="text-[11px] font-medium text-slate-500">
+                        Pertanyaan 51–62 per anggota KK
+                      </span>
+                    </div>
+
+                    <div className="space-y-3">
+                      {savedMembers.map((member, mIdx) => {
+                        const memberAnswers = member.answers || {};
+                        const answered = anggotaQuestions.filter(q => (memberAnswers[q.id] || '').trim());
+                        const isComplete = answered.length === anggotaQuestions.length;
+                        const relation = (memberAnswers['q54'] || '').trim();
+                        const displayName = (member.namaAnggota || '').trim();
+
+                        return (
+                          <div
+                            key={member.id || `member-${mIdx}`}
+                            className="rounded-xl border border-slate-200 bg-slate-50/40 overflow-hidden"
+                          >
+                            <div className="px-4 py-3 bg-slate-100/70 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5 min-w-0">
+                                <span className="w-6 h-6 rounded-full bg-[#0f2440] text-white text-[11px] font-bold flex items-center justify-center shrink-0 tabular-nums">
+                                  {mIdx + 1}
+                                </span>
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-slate-900 truncate">
+                                    Anggota Keluarga {mIdx + 1}
+                                    {relation ? ` — ${relation}` : ''}
+                                    {displayName ? ` (${displayName})` : ''}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 font-mono truncate">
+                                    ID: {member.id || `AK-${mIdx + 1}`}
+                                  </p>
+                                </div>
+                              </div>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <span className="text-[11px] text-slate-600 tabular-nums">
+                                  {answered.length}/{anggotaQuestions.length} terisi
+                                </span>
+                                <span
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                                    isComplete
+                                      ? 'bg-emerald-100 text-emerald-800'
+                                      : 'bg-amber-100 text-amber-800'
+                                  }`}
+                                >
+                                  {isComplete ? 'Lengkap' : 'Belum lengkap'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {answered.length > 0 ? (
+                              <dl className="px-4 py-1 divide-y divide-slate-200/60 text-xs bg-white">
+                                {answered.map(q => {
+                                  let val = memberAnswers[q.id] || '';
+                                  if (q.allowOther && val === 'Yang lain:' && memberAnswers[`${q.id}_other`]) {
+                                    val = `Yang lain: ${memberAnswers[`${q.id}_other`]}`;
+                                  }
+                                  return (
+                                    <div key={`${member.id || mIdx}-${q.id}`} className="py-2 grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4">
+                                      <dt className="sm:col-span-6 text-slate-600 leading-snug">
+                                        <span className="font-semibold text-slate-500 tabular-nums mr-1">{q.number}.</span>
+                                        {q.label}
+                                      </dt>
+                                      <dd className="sm:col-span-6 sm:text-right font-semibold text-slate-900 leading-snug break-words">
+                                        {val}
+                                      </dd>
+                                    </div>
+                                  );
+                                })}
+                              </dl>
+                            ) : (
+                              <p className="px-4 py-3 text-xs text-slate-500 bg-white italic">
+                                Belum ada jawaban Q51–Q62 yang diisi untuk anggota ini.
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : legacyAnswered.length > 0 ? (
+                  <div className="space-y-2.5">
+                    <h4 className="text-xs font-bold text-slate-900 border-b border-slate-200 pb-1.5">
+                      {anggotaSection?.title || 'Keterangan Anggota Keluarga'} ({legacyAnswered.length}/{anggotaQuestions.length})
+                    </h4>
+                    <dl className="divide-y divide-slate-100 text-xs">
+                      {legacyAnswered.map(q => {
+                        let val = vf.answers[q.id] || '';
+                        if (q.allowOther && val === 'Yang lain:' && vf.answers[`${q.id}_other`]) {
+                          val = `Yang lain: ${vf.answers[`${q.id}_other`]}`;
+                        }
+                        return (
+                          <div key={q.id} className="py-2 grid grid-cols-1 sm:grid-cols-12 gap-1 sm:gap-4">
+                            <dt className="sm:col-span-6 text-slate-600 leading-snug">
+                              <span className="font-semibold text-slate-500 tabular-nums mr-1">{q.number}.</span>
+                              {q.label}
+                            </dt>
+                            <dd className="sm:col-span-6 sm:text-right font-semibold text-slate-900 leading-snug break-words">
+                              {val}
+                            </dd>
+                          </div>
+                        );
+                      })}
+                    </dl>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })()}
+        </section>
+      )}
 
       {/* BAGIAN 5: VERIFIKASI ULANG & RIWAYAT TINDAK LANJUT */}
       <section className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 sm:p-6 space-y-6">

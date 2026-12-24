@@ -59,8 +59,10 @@ import {
 
 import { motion } from 'motion/react';
 
-import { SLRTRecord, TANJUNGBALAI_LOCATIONS, INITIAL_RECORDS, FacilitatorUser, INITIAL_FACILITATORS, getSafeBase64Url, KRITERIA_SOSIAL_EKONOMI, KRITERIA_KELAYAKAN_HUNI, KRITERIA_BANTUAN_SOSIAL, KELURAHAN_COORDS } from './types';
+import { SLRTRecord, DTSENVerificationData, StatusKeberadaanKeluarga, STATUS_KEBERADAAN_OPTIONS, getStatusKeberadaanMeta, TANJUNGBALAI_LOCATIONS, INITIAL_RECORDS, FacilitatorUser, INITIAL_FACILITATORS, getSafeBase64Url, KRITERIA_SOSIAL_EKONOMI, KRITERIA_KELAYAKAN_HUNI, KRITERIA_BANTUAN_SOSIAL, KELURAHAN_COORDS } from './types';
+import { DTSEN_QUESTIONS } from './data/dtsenFormSchema';
 import BentoRecordDetails from './components/BentoRecordDetails';
+import VerificationWizard from './components/VerificationWizard';
 import NikValidationOverlay from './components/NikValidationOverlay';
 import { SidebarListSkeleton, BentoDetailsSkeleton } from './components/SkeletonLoader';
 
@@ -205,6 +207,9 @@ function stripPhotosFromRecord(rec: any): any {
   const keysToClean = [
     'fotoKkKtp', 'foto_ktp_url', 'foto_kk_ktp', 'fotokkktp', 'fotoKk', 'fotoKtp',
     'fotoDepanRumah', 'foto_hunian_url', 'foto_depan_rumah', 'fotodepanrumah', 'fotoRumah',
+    'fotoRuangTamu', 'foto_ruang_tamu', 'foto_ruang_tamu_url',
+    'fotoKamarMandi', 'foto_kamar_mandi', 'foto_kamar_mandi_url',
+    'fotoRekeningListrik', 'foto_rekening_listrik', 'foto_rekening_listrik_url',
     'dokumentasiBukti', 'dokumentasibukti', 'dokumentasi_bukti', 'dokumentasi', 'fotoOps', 'foto_ops', 'foto_ops_url'
   ];
   keysToClean.forEach(key => {
@@ -220,6 +225,16 @@ function stripPhotosFromRecord(rec: any): any {
       }
     }
   });
+  if (stripped.verificationForm && typeof stripped.verificationForm === 'object') {
+    const vf = { ...stripped.verificationForm };
+    ['fotoRuangTamu', 'fotoKamarMandi', 'fotoRekeningListrik'].forEach(k => {
+      const val = vf[k];
+      if (val && typeof val === 'string' && !val.startsWith('http://') && !val.startsWith('https://') && (val.startsWith('data:image') || val.length > 250)) {
+        vf[k] = '';
+      }
+    });
+    stripped.verificationForm = vf;
+  }
   return stripped;
 }
 
@@ -227,6 +242,47 @@ function stripPhotosFromRecord(rec: any): any {
 function stripPhotosFromRecordList(list: any[]): any[] {
   if (!list) return [];
   return list.map(stripPhotosFromRecord);
+}
+
+// Helper to build a lean, complete 6-photo payload for Google Sheets / Drive sync without duplicating base64 inside verificationForm
+function buildPhotoSyncPayload(rec: any, archivePhotos?: {
+  fotoKkKtp?: string;
+  fotoDepanRumah?: string;
+  dokumentasiBukti?: string;
+  fotoRuangTamu?: string;
+  fotoKamarMandi?: string;
+  fotoRekeningListrik?: string;
+} | null) {
+  const fotoKk = rec.fotoKkKtp || rec.foto_ktp_url || archivePhotos?.fotoKkKtp || '';
+  const fotoRumah = rec.fotoDepanRumah || rec.foto_hunian_url || archivePhotos?.fotoDepanRumah || '';
+  const fotoBukti = rec.dokumentasiBukti || rec.fotoOps || archivePhotos?.dokumentasiBukti || '';
+  const fotoRuangTamu = rec.fotoRuangTamu || rec.foto_ruang_tamu || rec.foto_ruang_tamu_url || rec.verificationForm?.fotoRuangTamu || archivePhotos?.fotoRuangTamu || '';
+  const fotoKamarMandi = rec.fotoKamarMandi || rec.foto_kamar_mandi || rec.foto_kamar_mandi_url || rec.verificationForm?.fotoKamarMandi || archivePhotos?.fotoKamarMandi || '';
+  const fotoRekeningListrik = rec.fotoRekeningListrik || rec.foto_rekening_listrik || rec.foto_rekening_listrik_url || rec.verificationForm?.fotoRekeningListrik || archivePhotos?.fotoRekeningListrik || '';
+  const cleanVerificationForm = rec.verificationForm && typeof rec.verificationForm === 'object'
+    ? {
+        ...rec.verificationForm,
+        fotoRuangTamu: '',
+        fotoKamarMandi: '',
+        fotoRekeningListrik: ''
+      }
+    : undefined;
+
+  return {
+    fotoKkKtp: fotoKk,
+    foto_ktp_url: fotoKk,
+    fotoDepanRumah: fotoRumah,
+    foto_hunian_url: fotoRumah,
+    dokumentasiBukti: fotoBukti,
+    fotoOps: fotoBukti,
+    fotoRuangTamu,
+    foto_ruang_tamu: fotoRuangTamu,
+    fotoKamarMandi,
+    foto_kamar_mandi: fotoKamarMandi,
+    fotoRekeningListrik,
+    foto_rekening_listrik: fotoRekeningListrik,
+    ...(cleanVerificationForm ? { verificationForm: cleanVerificationForm } : {})
+  };
 }
 
 // Helper to safely write to localStorage, catching QuotaExceededError and freeing legacy keys before triggering warning
@@ -364,22 +420,30 @@ function mergeRecordsWithOverrides(cloudRecords: SLRTRecord[]): SLRTRecord[] {
         if (cloudIsVisited && !localIsVisited) {
           // Retain ground-truth verification data
           mergedRecord.statusKunjungan = 'Sudah Dikunjungi';
+          mergedRecord.statusKeberadaan = cloudRec.statusKeberadaan || localRec.statusKeberadaan || '';
           mergedRecord.tanggalPemeriksaan = cloudRec.tanggalPemeriksaan || localRec.tanggalPemeriksaan;
           mergedRecord.catatanPemeriksa = cloudRec.catatanPemeriksa || localRec.catatanPemeriksa;
           mergedRecord.dokumentasiBukti = cloudRec.dokumentasiBukti || localRec.dokumentasiBukti;
           mergedRecord.namaPendata = cloudRec.namaPendata || localRec.namaPendata;
           mergedRecord.fotoKkKtp = cloudRec.fotoKkKtp || localRec.fotoKkKtp;
           mergedRecord.fotoDepanRumah = cloudRec.fotoDepanRumah || localRec.fotoDepanRumah;
+          mergedRecord.fotoRuangTamu = cloudRec.fotoRuangTamu || localRec.fotoRuangTamu;
+          mergedRecord.fotoKamarMandi = cloudRec.fotoKamarMandi || localRec.fotoKamarMandi;
+          mergedRecord.fotoRekeningListrik = cloudRec.fotoRekeningListrik || localRec.fotoRekeningListrik;
           mergedRecord.foto_hunian_url = cloudRec.foto_hunian_url || localRec.foto_hunian_url;
           mergedRecord.foto_ktp_url = cloudRec.foto_ktp_url || localRec.foto_ktp_url;
           mergedRecord.catatan_pendata = cloudRec.catatan_pendata || localRec.catatan_pendata;
         }
 
-        // Keep cloud photo base64 strings if local doesn't have them
+        // Keep cloud photo URLs / base64 strings if local doesn't have them
         if (cloudIsVisited && localIsVisited) {
+          if (!mergedRecord.statusKeberadaan && cloudRec.statusKeberadaan) mergedRecord.statusKeberadaan = cloudRec.statusKeberadaan;
           if (!mergedRecord.fotoKkKtp) mergedRecord.fotoKkKtp = cloudRec.fotoKkKtp;
           if (!mergedRecord.fotoDepanRumah) mergedRecord.fotoDepanRumah = cloudRec.fotoDepanRumah;
           if (!mergedRecord.dokumentasiBukti) mergedRecord.dokumentasiBukti = cloudRec.dokumentasiBukti;
+          if (!mergedRecord.fotoRuangTamu) mergedRecord.fotoRuangTamu = cloudRec.fotoRuangTamu;
+          if (!mergedRecord.fotoKamarMandi) mergedRecord.fotoKamarMandi = cloudRec.fotoKamarMandi;
+          if (!mergedRecord.fotoRekeningListrik) mergedRecord.fotoRekeningListrik = cloudRec.fotoRekeningListrik;
           if (!mergedRecord.foto_hunian_url) mergedRecord.foto_hunian_url = cloudRec.foto_hunian_url;
           if (!mergedRecord.foto_ktp_url) mergedRecord.foto_ktp_url = cloudRec.foto_ktp_url;
         }
@@ -445,6 +509,9 @@ function normalizeRecord(rec: any): SLRTRecord {
   let fotoKkKtp = rec.fotoKkKtp || rec.foto_ktp_url || rec.foto_kk_ktp || rec.fotokkktp || rec.fotoKk || rec.fotoKtp || '';
   let fotoDepanRumah = rec.fotoDepanRumah || rec.foto_hunian_url || rec.foto_depan_rumah || rec.fotodepanrumah || rec.fotoRumah || '';
   let dokumentasiBukti = rec.dokumentasiBukti || rec.dokumentasibukti || rec.dokumentasi_bukti || rec.dokumentasi || rec.fotoOps || rec.foto_ops || rec.foto_ops_url || '';
+  let fotoRuangTamu = rec.fotoRuangTamu || rec.foto_ruang_tamu || rec.foto_ruang_tamu_url || rec.verificationForm?.fotoRuangTamu || '';
+  let fotoKamarMandi = rec.fotoKamarMandi || rec.foto_kamar_mandi || rec.foto_kamar_mandi_url || rec.verificationForm?.fotoKamarMandi || '';
+  let fotoRekeningListrik = rec.fotoRekeningListrik || rec.foto_rekening_listrik || rec.foto_rekening_listrik_url || rec.verificationForm?.fotoRekeningListrik || '';
 
   if (id) {
     try {
@@ -464,6 +531,18 @@ function normalizeRecord(rec: any): SLRTRecord {
         updatePayload.dokumentasiBukti = dokumentasiBukti;
         needsSave = true;
       }
+      if (fotoRuangTamu && (!cacheVal || cacheVal.fotoRuangTamu !== fotoRuangTamu)) {
+        updatePayload.fotoRuangTamu = fotoRuangTamu;
+        needsSave = true;
+      }
+      if (fotoKamarMandi && (!cacheVal || cacheVal.fotoKamarMandi !== fotoKamarMandi)) {
+        updatePayload.fotoKamarMandi = fotoKamarMandi;
+        needsSave = true;
+      }
+      if (fotoRekeningListrik && (!cacheVal || cacheVal.fotoRekeningListrik !== fotoRekeningListrik)) {
+        updatePayload.fotoRekeningListrik = fotoRekeningListrik;
+        needsSave = true;
+      }
 
       if (needsSave) {
         saveToArchive(id, updatePayload);
@@ -480,6 +559,15 @@ function normalizeRecord(rec: any): SLRTRecord {
         if (!dokumentasiBukti && cacheVal.dokumentasiBukti) {
           dokumentasiBukti = cacheVal.dokumentasiBukti;
         }
+        if (!fotoRuangTamu && cacheVal.fotoRuangTamu) {
+          fotoRuangTamu = cacheVal.fotoRuangTamu;
+        }
+        if (!fotoKamarMandi && cacheVal.fotoKamarMandi) {
+          fotoKamarMandi = cacheVal.fotoKamarMandi;
+        }
+        if (!fotoRekeningListrik && cacheVal.fotoRekeningListrik) {
+          fotoRekeningListrik = cacheVal.fotoRekeningListrik;
+        }
       }
     } catch (e) {
       console.error("Gagal sinkronisasi arsip foto lokal (IndexedDB Cache):", e);
@@ -487,6 +575,7 @@ function normalizeRecord(rec: any): SLRTRecord {
   }
 
   const statusKunjungan = rec.statusKunjungan || rec.status_kunjungan || rec.statuskunjungan || 'Belum Dikunjungi';
+  const statusKeberadaan = (rec.statusKeberadaan || rec.status_keberadaan || rec.verificationForm?.statusKeberadaan || '') as StatusKeberadaanKeluarga | '';
   const tanggalPemeriksaan = rec.tanggalPemeriksaan || rec.tanggal_pemeriksaan || rec.tanggalpemeriksaan || '';
   const catatanPemeriksa = rec.catatanPemeriksa || rec.catatan_pendata || rec.catatan_pemeriksa || rec.catatanpemeriksa || '';
   const namaPendata = rec.namaPendata || rec.nama_pendata || rec.namapendata || rec.namaFasilitator || '';
@@ -658,9 +747,14 @@ function normalizeRecord(rec: any): SLRTRecord {
   return {
     ...rec,
     statusKunjungan,
+    statusKeberadaan,
+    status_keberadaan: statusKeberadaan,
     fotoKkKtp,
     fotoDepanRumah,
     dokumentasiBukti,
+    fotoRuangTamu,
+    fotoKamarMandi,
+    fotoRekeningListrik,
     foto_ktp_url: fotoKkKtp,
     foto_hunian_url: fotoDepanRumah,
     catatan_pendata: catatanPemeriksa,
@@ -1023,18 +1117,14 @@ export default function App() {
         const rec = overrides[id];
         try {
           const archivePhotos = photosArchiveCache[id];
-          const fotoKk = rec.fotoKkKtp || rec.foto_ktp_url || archivePhotos?.fotoKkKtp || '';
-          const fotoRumah = rec.fotoDepanRumah || rec.foto_hunian_url || archivePhotos?.fotoDepanRumah || '';
-          const fotoBukti = rec.dokumentasiBukti || rec.fotoOps || archivePhotos?.dokumentasiBukti || '';
+          const photoFields = buildPhotoSyncPayload(rec, archivePhotos);
 
+          const statusKeberadaanSync = rec.statusKeberadaan || rec.status_keberadaan || rec.verificationForm?.statusKeberadaan || '';
           const payload = {
             ...rec,
-            fotoKkKtp: fotoKk,
-            foto_ktp_url: fotoKk,
-            fotoDepanRumah: fotoRumah,
-            foto_hunian_url: fotoRumah,
-            dokumentasiBukti: fotoBukti,
-            fotoOps: fotoBukti
+            statusKeberadaan: statusKeberadaanSync,
+            status_keberadaan: statusKeberadaanSync,
+            ...photoFields
           };
 
           await fetchWithTimeout(GOOGLE_SHEETS_API_URL, {
@@ -1140,6 +1230,8 @@ export default function App() {
     return "Perangkat Tidak Teridentifikasi (" + navigator.platform + ")";
   };
 
+  const fetchedPhotoIdsRef = useRef<Set<string>>(new Set());
+
   // Synchronize initial data from Google Sheets database (facilitators + records)
   const refreshFromCloud = async (showNotification: boolean = false, isSilent: boolean = false) => {
     if (!isSilent) {
@@ -1152,6 +1244,7 @@ export default function App() {
       if (response.ok) {
         const json = await response.json();
         if (json.records && Array.isArray(json.records)) {
+          fetchedPhotoIdsRef.current.clear();
           const deletedIdsString = localStorage.getItem('slrt_deleted_record_ids') || '[]';
           let deletedIds: string[] = [];
           try {
@@ -1466,6 +1559,7 @@ export default function App() {
   const [filterKelurahan, setFilterKelurahan] = useState('');
   const [filterStatus, setFilterStatus] = useState('');
   const [filterKunjungan, setFilterKunjungan] = useState(''); // filter by visit status
+  const [filterKeberadaan, setFilterKeberadaan] = useState(''); // filter by family presence status
   const [filterStartMonth, setFilterStartMonth] = useState('');
   const [filterStartYear, setFilterStartYear] = useState('');
   const [filterEndMonth, setFilterEndMonth] = useState('');
@@ -2790,6 +2884,117 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     }
   };
 
+  // Multi-step DTSEN Verification Wizard submit handler
+  const handleSaveWizardVerification = (payload: {
+    visitId: string;
+    statusKeberadaan: StatusKeberadaanKeluarga;
+    namaPendata: string;
+    tanggalPemeriksaan: string;
+    catatanPemeriksa: string;
+    fotoKkKtp: string;
+    fotoDepanRumah: string;
+    fotoRuangTamu: string;
+    fotoKamarMandi: string;
+    fotoRekeningListrik: string;
+    dokumentasiBukti: string;
+    latitude: number | null;
+    longitude: number | null;
+    verificationForm: DTSENVerificationData;
+  }) => {
+    if (!selectedVerifierRecord) return;
+
+    let compiledRecordForSync: SLRTRecord | null = null;
+    const updatedRecords = records.map(rec => {
+      if (rec.id === selectedVerifierRecord.id) {
+        const history = rec.statusHistory ? [...rec.statusHistory] : [];
+        const activeDate = payload.tanggalPemeriksaan.trim() || 'Hari Ini';
+        const statusLabel = payload.statusKeberadaan || 'DITEMUKAN';
+        const activeNotes = payload.catatanPemeriksa.trim() || (
+          statusLabel === 'DITEMUKAN'
+            ? 'Verifikasi kunjungan fisik DTSEN selesai.'
+            : `Hasil kunjungan lapangan: ${statusLabel}.`
+        );
+        const activeBy = payload.namaPendata.trim() || session?.name || rec.namaFasilitator || 'Petugas STEMPEL KITO';
+
+        history.push({
+          status: 'Diverifikasi',
+          timestamp: activeDate,
+          note: `[${payload.visitId}] [${statusLabel}] ${activeNotes}`,
+          updatedBy: activeBy
+        });
+
+        const updated = normalizeRecord({
+          ...rec,
+          statusKunjungan: 'Sudah Dikunjungi' as const,
+          statusKeberadaan: statusLabel,
+          status_keberadaan: statusLabel,
+          tanggalPemeriksaan: activeDate,
+
+          namaFasilitator: activeBy,
+          namaPendata: activeBy,
+          nama_pendata: activeBy,
+          namapendata: activeBy,
+
+          dokumentasiBukti: payload.dokumentasiBukti,
+          dokumentasibukti: payload.dokumentasiBukti,
+          dokumentasi_bukti: payload.dokumentasiBukti,
+          fotoOps: payload.dokumentasiBukti,
+          foto_ops: payload.dokumentasiBukti,
+          foto_ops_url: payload.dokumentasiBukti,
+
+          catatanPemeriksa: activeNotes,
+          catatanpemeriksa: activeNotes,
+          catatan_pemeriksa: activeNotes,
+          catatan_pendata: activeNotes,
+
+          fotoKkKtp: payload.fotoKkKtp,
+          foto_ktp_url: payload.fotoKkKtp,
+          foto_kk_ktp: payload.fotoKkKtp,
+          fotokkktp: payload.fotoKkKtp,
+          fotoKk: payload.fotoKkKtp,
+          fotoKtp: payload.fotoKkKtp,
+
+          fotoDepanRumah: payload.fotoDepanRumah,
+          foto_hunian_url: payload.fotoDepanRumah,
+          foto_depan_rumah: payload.fotoDepanRumah,
+          fotodepanrumah: payload.fotoDepanRumah,
+          fotoRumah: payload.fotoDepanRumah,
+
+          fotoRuangTamu: payload.fotoRuangTamu,
+          fotoKamarMandi: payload.fotoKamarMandi,
+          fotoRekeningListrik: payload.fotoRekeningListrik,
+          verificationForm: payload.verificationForm,
+
+          statusHistory: history,
+          latitude: payload.latitude !== null ? payload.latitude : (cachedGeotagCoordinatesRef.current ? cachedGeotagCoordinatesRef.current.latitude : rec.latitude),
+          longitude: payload.longitude !== null ? payload.longitude : (cachedGeotagCoordinatesRef.current ? cachedGeotagCoordinatesRef.current.longitude : rec.longitude)
+        });
+
+        compiledRecordForSync = updated;
+        return updated;
+      }
+      return rec;
+    });
+
+    setRecords(updatedRecords);
+    setSelectedRecordId(selectedVerifierRecord.id);
+    setShowVerifierModal(false);
+    setSelectedVerifierRecord(null);
+
+    if (compiledRecordForSync) {
+      saveToArchive(selectedVerifierRecord.id, {
+        fotoKkKtp: payload.fotoKkKtp,
+        fotoDepanRumah: payload.fotoDepanRumah,
+        dokumentasiBukti: payload.dokumentasiBukti,
+        fotoRuangTamu: payload.fotoRuangTamu,
+        fotoKamarMandi: payload.fotoKamarMandi,
+        fotoRekeningListrik: payload.fotoRekeningListrik
+      });
+      saveRecordOverride(compiledRecordForSync);
+      handleSyncToGoogleSheets(compiledRecordForSync, true);
+    }
+  };
+
   // Administrator action: Mark a record as needing re-verification (Verifikasi Ulang)
   const handleMarkReverification = (rec: SLRTRecord, note: string) => {
     const activeBy = session?.name || 'Admin';
@@ -3057,6 +3262,12 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
       const matchesKelurahan = filterKelurahan ? (rec.kelurahan || '').toLowerCase() === filterKelurahan.toLowerCase() : true;
       const matchesStatus = filterStatus ? (rec.status || '') === filterStatus : true;
       const matchesKunjungan = filterKunjungan ? (rec.statusKunjungan || 'Belum Dikunjungi') === filterKunjungan : true;
+      const recKeberadaan = String(rec.statusKeberadaan || rec.status_keberadaan || rec.verificationForm?.statusKeberadaan || '').trim().toUpperCase();
+      const matchesKeberadaan = !filterKeberadaan
+        ? true
+        : filterKeberadaan === '__EMPTY__'
+          ? recKeberadaan === ''
+          : recKeberadaan === filterKeberadaan.toUpperCase();
 
       let matchesFasilitatorFilter = true;
       if (selectedFacilitatorFilter && selectedFacilitatorFilter !== 'all') {
@@ -3122,7 +3333,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
         }
       }
 
-      return matchesSearch && matchesKecamatan && matchesKelurahan && matchesStatus && matchesKunjungan && matchesFasilitatorFilter && matchesPendataFilter && matchesDateRange && matchesVerifDateRange;
+      return matchesSearch && matchesKecamatan && matchesKelurahan && matchesStatus && matchesKunjungan && matchesKeberadaan && matchesFasilitatorFilter && matchesPendataFilter && matchesDateRange && matchesVerifDateRange;
     });
   }, [
     records, 
@@ -3130,7 +3341,8 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     filterKecamatan, 
     filterKelurahan, 
     filterStatus, 
-    filterKunjungan, 
+    filterKunjungan,
+    filterKeberadaan,
     selectedFacilitatorFilter,
     selectedPendataFilter,
     filterStartMonth,
@@ -3150,6 +3362,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     filterKelurahan,
     filterStatus,
     filterKunjungan,
+    filterKeberadaan,
     selectedFacilitatorFilter,
     selectedPendataFilter,
     filterStartMonth,
@@ -3194,17 +3407,32 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     }
 
     const cached = photosArchiveCache[selectedRecordId];
-    const hasPhotosAlready = Boolean(
-      rec.fotoKkKtp || rec.fotoDepanRumah || rec.dokumentasiBukti ||
-      cached?.fotoKkKtp || cached?.fotoDepanRumah || cached?.dokumentasiBukti
+    const hasCorePhotos = Boolean(
+      (rec.fotoKkKtp || cached?.fotoKkKtp) &&
+      (rec.fotoDepanRumah || cached?.fotoDepanRumah) &&
+      (rec.dokumentasiBukti || cached?.dokumentasiBukti)
     );
-    if (hasPhotosAlready) {
+    const hasDtsenPhotos = Boolean(
+      (rec.fotoRuangTamu || rec.verificationForm?.fotoRuangTamu || cached?.fotoRuangTamu) &&
+      (rec.fotoKamarMandi || rec.verificationForm?.fotoKamarMandi || cached?.fotoKamarMandi) &&
+      (rec.fotoRekeningListrik || rec.verificationForm?.fotoRekeningListrik || cached?.fotoRekeningListrik)
+    );
+    const hasAnyPhoto = Boolean(
+      rec.fotoKkKtp || rec.fotoDepanRumah || rec.dokumentasiBukti ||
+      rec.fotoRuangTamu || rec.fotoKamarMandi || rec.fotoRekeningListrik ||
+      cached?.fotoKkKtp || cached?.fotoDepanRumah || cached?.dokumentasiBukti ||
+      cached?.fotoRuangTamu || cached?.fotoKamarMandi || cached?.fotoRekeningListrik
+    );
+    if ((hasCorePhotos && hasDtsenPhotos) || fetchedPhotoIdsRef.current.has(selectedRecordId)) {
       setPhotoFetchStatus('idle');
       return;
     }
 
     let isCancelled = false;
-    setPhotoFetchStatus('loading');
+    fetchedPhotoIdsRef.current.add(selectedRecordId);
+    if (!hasAnyPhoto) {
+      setPhotoFetchStatus('loading');
+    }
     (async () => {
       try {
         const res = await fetchWithTimeout(
@@ -3212,17 +3440,22 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
           { timeout: 15000, retries: 0 }
         );
         if (!res.ok || isCancelled) {
-          if (!isCancelled) setPhotoFetchStatus('error');
+          if (!isCancelled) {
+            fetchedPhotoIdsRef.current.delete(selectedRecordId);
+            if (!hasAnyPhoto) setPhotoFetchStatus('error');
+          }
           return;
         }
         const data = await res.json();
         if (isCancelled) return;
         if (data?.status !== 'success') {
           const msg = String(data?.message || '').toLowerCase();
-          if (msg.includes('aksi tidak dikenal')) {
-            setPhotoFetchStatus('legacy_script');
-          } else {
-            setPhotoFetchStatus('empty');
+          if (!hasAnyPhoto) {
+            if (msg.includes('aksi tidak dikenal')) {
+              setPhotoFetchStatus('legacy_script');
+            } else {
+              setPhotoFetchStatus('empty');
+            }
           }
           return;
         }
@@ -3230,15 +3463,21 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
         const fKk = data.fotoKkKtp || '';
         const fRumah = data.fotoDepanRumah || '';
         const fBukti = data.dokumentasiBukti || '';
-        if (!fKk && !fRumah && !fBukti) {
-          setPhotoFetchStatus('empty');
+        const fRuangTamu = data.fotoRuangTamu || data.foto_ruang_tamu || '';
+        const fKamarMandi = data.fotoKamarMandi || data.foto_kamar_mandi || '';
+        const fRekeningListrik = data.fotoRekeningListrik || data.foto_rekening_listrik || '';
+        if (!fKk && !fRumah && !fBukti && !fRuangTamu && !fKamarMandi && !fRekeningListrik) {
+          if (!hasAnyPhoto) setPhotoFetchStatus('empty');
           return;
         }
 
         saveToArchive(selectedRecordId, {
-          fotoKkKtp: fKk,
-          fotoDepanRumah: fRumah,
-          dokumentasiBukti: fBukti
+          ...(fKk ? { fotoKkKtp: fKk } : {}),
+          ...(fRumah ? { fotoDepanRumah: fRumah } : {}),
+          ...(fBukti ? { dokumentasiBukti: fBukti } : {}),
+          ...(fRuangTamu ? { fotoRuangTamu: fRuangTamu } : {}),
+          ...(fKamarMandi ? { fotoKamarMandi: fKamarMandi } : {}),
+          ...(fRekeningListrik ? { fotoRekeningListrik: fRekeningListrik } : {})
         });
         setPhotoFetchStatus('idle');
 
@@ -3252,13 +3491,19 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                   fotoDepanRumah: fRumah || r.fotoDepanRumah,
                   foto_hunian_url: fRumah || r.foto_hunian_url,
                   dokumentasiBukti: fBukti || r.dokumentasiBukti,
-                  fotoOps: fBukti || r.fotoOps
+                  fotoOps: fBukti || r.fotoOps,
+                  fotoRuangTamu: fRuangTamu || r.fotoRuangTamu,
+                  fotoKamarMandi: fKamarMandi || r.fotoKamarMandi,
+                  fotoRekeningListrik: fRekeningListrik || r.fotoRekeningListrik
                 })
               : r
           )
         );
       } catch (_) {
-        if (!isCancelled) setPhotoFetchStatus('error');
+        if (!isCancelled) {
+          fetchedPhotoIdsRef.current.delete(selectedRecordId);
+          if (!hasAnyPhoto) setPhotoFetchStatus('error');
+        }
       }
     })();
 
@@ -3367,34 +3612,77 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
       return;
     }
 
-    const exportData = filteredRecords.map((rec, idx) => ({
-      'No': idx + 1,
-      'ID Dokumen': rec.id,
-      'Nama Klien / Penerima': rec.namaKlien,
-      'Kecamatan': rec.kecamatan,
-      'Kelurahan': rec.kelurahan,
-      'Alamat Lengkap Klien': rec.alamatKlien,
-      'No Telepon / WA': rec.noTelpon,
-      'Kelengkapan Berkas Kependudukan': rec.dokumen,
-      'Status Kesejahteraan (DTKS)': rec.status,
-      'Estimasi Penghasilan Bulanan': rec.pendapatanPerbulan,
-      'Status Kepemilikan Rumah': rec.statusRumah,
-      'Sumber Penerangan Utama': rec.jenisPenerangan,
-      'Kondisi Fasilitas Sanitasi MCK': rec.mck,
-      'Bantuan Sosial Diterima': rec.bantuanDiterima || 'Belum Terdaftar',
-      'Masalah / Deskripsi Kasus': rec.jenisPengaduan,
-      'Jenis Layanan Rujukan': rec.jenisLayanan,
-      'Sumber Input Awal': rec.diinputOleh || 'Admin',
-      'Tanggal Input / Registrasi': rec.hariTanggal,
-      
-      // Target requested verification metrics with side-by-side columns
-      'Fasilitator Lapangan': rec.namaFasilitator || 'Belum Ditunjuk',
-      'Nama Pendata': rec.namaPendata || (rec.statusKunjungan === 'Sudah Dikunjungi' ? (rec.namaFasilitator || 'Petugas STEMPEL KITO') : 'Belum Diverifikasi'),
-      'Tanggal Verifikasi Lapangan (Audit)': rec.tanggalPemeriksaan || 'Belum Diverifikasi',
-      'Tanggal Verifikasi': (rec.statusKunjungan === 'Sudah Dikunjungi') ? (rec.tanggalPemeriksaan || '') : '',
-      'Catatan Petugas Lapangan (Verifikasi)': rec.catatanPemeriksa || 'Belum ada catatan lapangan',
-      'Status Verifikasi Kunjungan': rec.statusKunjungan || 'Belum Dikunjungi'
-    }));
+    const dtsenQuestionMap = new globalThis.Map(DTSEN_QUESTIONS.map(q => [q.id, q]));
+    const formatMemberSummary = (rec: SLRTRecord): { count: number | string; summary: string } => {
+      const vf = rec.verificationForm;
+      if (!vf) return { count: '', summary: '' };
+      const members = Array.isArray(vf.familyMembers) && vf.familyMembers.length > 0 ? vf.familyMembers : null;
+      if (members) {
+        const blocks = members.map((m, idx) => {
+          const mAns = m.answers || {};
+          const relation = (mAns['q54'] || '').trim();
+          const name = (m.namaAnggota || '').trim();
+          const header = `Anggota ${idx + 1}${name ? ` (${name})` : ''}${relation ? ` - ${relation}` : ''} [ID: ${m.id || `AK-${idx + 1}`}]`;
+          const details = Object.entries(mAns)
+            .filter(([k, v]) => /^q(5[1-9]|6[0-2])$/.test(k) && String(v || '').trim().length > 0)
+            .sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1)))
+            .map(([k, v]) => {
+              const qMeta = dtsenQuestionMap.get(k);
+              const label = qMeta ? `${qMeta.number}. ${qMeta.label}` : k.toUpperCase();
+              const val = v === 'Yang lain:' && mAns[`${k}_other`] ? `Yang lain: ${mAns[`${k}_other`]}` : String(v);
+              return `${label}: ${val}`;
+            });
+          return details.length > 0 ? `${header} | ${details.join('; ')}` : `${header} | (Belum ada isian Q51–Q62)`;
+        });
+        return { count: members.length, summary: blocks.join(' || ') };
+      }
+      const legacyDetails = Object.entries(vf.answers || {})
+        .filter(([k, v]) => /^q(5[1-9]|6[0-2])$/.test(k) && String(v || '').trim().length > 0)
+        .sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1)))
+        .map(([k, v]) => {
+          const qMeta = dtsenQuestionMap.get(k);
+          const label = qMeta ? `${qMeta.number}. ${qMeta.label}` : k.toUpperCase();
+          const val = v === 'Yang lain:' && vf.answers[`${k}_other`] ? `Yang lain: ${vf.answers[`${k}_other`]}` : String(v);
+          return `${label}: ${val}`;
+        });
+      if (legacyDetails.length === 0) return { count: 0, summary: '' };
+      return { count: 1, summary: `Anggota 1 | ${legacyDetails.join('; ')}` };
+    };
+
+    const exportData = filteredRecords.map((rec, idx) => {
+      const memberExport = formatMemberSummary(rec);
+      return {
+        'No': idx + 1,
+        'ID Dokumen': rec.id,
+        'Nama Klien / Penerima': rec.namaKlien,
+        'Kecamatan': rec.kecamatan,
+        'Kelurahan': rec.kelurahan,
+        'Alamat Lengkap Klien': rec.alamatKlien,
+        'No Telepon / WA': rec.noTelpon,
+        'Kelengkapan Berkas Kependudukan': rec.dokumen,
+        'Status Kesejahteraan (DTKS)': rec.status,
+        'Estimasi Penghasilan Bulanan': rec.pendapatanPerbulan,
+        'Status Kepemilikan Rumah': rec.statusRumah,
+        'Sumber Penerangan Utama': rec.jenisPenerangan,
+        'Kondisi Fasilitas Sanitasi MCK': rec.mck,
+        'Bantuan Sosial Diterima': rec.bantuanDiterima || 'Belum Terdaftar',
+        'Masalah / Deskripsi Kasus': rec.jenisPengaduan,
+        'Jenis Layanan Rujukan': rec.jenisLayanan,
+        'Sumber Input Awal': rec.diinputOleh || 'Admin',
+        'Tanggal Input / Registrasi': rec.hariTanggal,
+        
+        // Target requested verification metrics with side-by-side columns
+        'Fasilitator Lapangan': rec.namaFasilitator || 'Belum Ditunjuk',
+        'Nama Pendata': rec.namaPendata || (rec.statusKunjungan === 'Sudah Dikunjungi' ? (rec.namaFasilitator || 'Petugas STEMPEL KITO') : 'Belum Diverifikasi'),
+        'Tanggal Verifikasi Lapangan (Audit)': rec.tanggalPemeriksaan || 'Belum Diverifikasi',
+        'Tanggal Verifikasi': (rec.statusKunjungan === 'Sudah Dikunjungi') ? (rec.tanggalPemeriksaan || '') : '',
+        'Catatan Petugas Lapangan (Verifikasi)': rec.catatanPemeriksa || 'Belum ada catatan lapangan',
+        'Status Verifikasi Kunjungan': rec.statusKunjungan || 'Belum Dikunjungi',
+        'Status Keberadaan Keluarga': rec.statusKeberadaan || rec.status_keberadaan || rec.verificationForm?.statusKeberadaan || '',
+        'Jumlah Anggota Keluarga': memberExport.count,
+        'Data Anggota Keluarga (DTSEN)': memberExport.summary
+      };
+    });
 
     // Construct metadata filename
     let fileNamePrefix = 'Laporan_Terpadu_STEMPEL_KITO_Tanjungbalai';
@@ -3456,22 +3744,18 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     }
     try {
       const archivePhotos = photosArchiveCache[rec.id];
-      const fotoKk = rec.fotoKkKtp || rec.foto_ktp_url || archivePhotos?.fotoKkKtp || '';
-      const fotoRumah = rec.fotoDepanRumah || rec.foto_hunian_url || archivePhotos?.fotoDepanRumah || '';
-      const fotoBukti = rec.dokumentasiBukti || rec.fotoOps || archivePhotos?.dokumentasiBukti || '';
+      const photoFields = buildPhotoSyncPayload(rec, archivePhotos);
 
+      const statusKeberadaanSync = rec.statusKeberadaan || rec.status_keberadaan || rec.verificationForm?.statusKeberadaan || '';
       const flatRec = {
         ...rec,
+        statusKeberadaan: statusKeberadaanSync,
+        status_keberadaan: statusKeberadaanSync,
         indikatorSosialEkonomi: Array.isArray(rec.indikatorSosialEkonomi) ? rec.indikatorSosialEkonomi.join('; ') : (rec.indikatorSosialEkonomi || ''),
         kelayakanHuni: Array.isArray(rec.kelayakanHuni) ? rec.kelayakanHuni.join('; ') : (rec.kelayakanHuni || ''),
         bantuanDiterimaList: Array.isArray(rec.bantuanDiterimaList) ? rec.bantuanDiterimaList.join('; ') : (rec.bantuanDiterimaList || ''),
         statusHistory: Array.isArray(rec.statusHistory) ? JSON.stringify(rec.statusHistory) : (rec.statusHistory || ''),
-        fotoKkKtp: fotoKk,
-        foto_ktp_url: fotoKk,
-        fotoDepanRumah: fotoRumah,
-        foto_hunian_url: fotoRumah,
-        dokumentasiBukti: fotoBukti,
-        fotoOps: fotoBukti
+        ...photoFields
       };
 
       await fetchWithTimeout(GOOGLE_SHEETS_API_URL, {
@@ -3529,22 +3813,18 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     for (const rec of records) {
       try {
         const archivePhotos = photosArchiveCache[rec.id];
-        const fotoKk = rec.fotoKkKtp || rec.foto_ktp_url || archivePhotos?.fotoKkKtp || '';
-        const fotoRumah = rec.fotoDepanRumah || rec.foto_hunian_url || archivePhotos?.fotoDepanRumah || '';
-        const fotoBukti = rec.dokumentasiBukti || rec.fotoOps || archivePhotos?.dokumentasiBukti || '';
+        const photoFields = buildPhotoSyncPayload(rec, archivePhotos);
 
+        const statusKeberadaanSync = rec.statusKeberadaan || rec.status_keberadaan || rec.verificationForm?.statusKeberadaan || '';
         const flatRec = {
           ...rec,
+          statusKeberadaan: statusKeberadaanSync,
+          status_keberadaan: statusKeberadaanSync,
           indikatorSosialEkonomi: Array.isArray(rec.indikatorSosialEkonomi) ? rec.indikatorSosialEkonomi.join('; ') : (rec.indikatorSosialEkonomi || ''),
           kelayakanHuni: Array.isArray(rec.kelayakanHuni) ? rec.kelayakanHuni.join('; ') : (rec.kelayakanHuni || ''),
           bantuanDiterimaList: Array.isArray(rec.bantuanDiterimaList) ? rec.bantuanDiterimaList.join('; ') : (rec.bantuanDiterimaList || ''),
           statusHistory: Array.isArray(rec.statusHistory) ? JSON.stringify(rec.statusHistory) : (rec.statusHistory || ''),
-          fotoKkKtp: fotoKk,
-          foto_ktp_url: fotoKk,
-          fotoDepanRumah: fotoRumah,
-          foto_hunian_url: fotoRumah,
-          dokumentasiBukti: fotoBukti,
-          fotoOps: fotoBukti
+          ...photoFields
         };
 
         await fetchWithTimeout(GOOGLE_SHEETS_API_URL, {
@@ -3877,6 +4157,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     setFilterKelurahan('');
     setFilterStatus('');
     setFilterKunjungan('');
+    setFilterKeberadaan('');
     setFilterStartMonth('');
     setFilterStartYear('');
     setFilterEndMonth('');
@@ -3907,6 +4188,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
     filterKelurahan,
     filterStatus,
     filterKunjungan,
+    filterKeberadaan,
     filterStartMonth,
     filterStartYear,
     filterEndMonth,
@@ -4346,10 +4628,15 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                 <td class="separator">:</td>
                 <td class="value">${selectedRecord.tanggalPemeriksaan || 'Belum Diperiksa'}</td>
               </tr>
+              <tr>
+                <td class="label">Keberadaan Keluarga</td>
+                <td class="separator">:</td>
+                <td class="value"><strong>${selectedRecord.statusKeberadaan || selectedRecord.verificationForm?.statusKeberadaan || '-'}</strong></td>
+              </tr>
             </table>
           </div>
           <div class="row-fullwidth">
-            <div class="label">Catatan Pengawas</div>
+            <div class="label">Catatan Petugas Lapangan</div>
             <div class="value">${selectedRecord.catatanPemeriksa || 'Belum ada catatan verifikasi fisik lapangan dari petugas terkait.'}</div>
           </div>
 
@@ -4386,7 +4673,134 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
               <div class="doc-caption">Foto 2: Berkas Kependudukan</div>
               <div class="doc-subcaption">Arsip administrasi resmi KK/KTP terverifikasi</div>
             </div>
+
+            ${selectedRecord.fotoRuangTamu ? `
+              <div class="doc-card">
+                <div class="doc-img-container">
+                  <img class="doc-img" src="${getSafeBase64Url(selectedRecord.fotoRuangTamu)}" />
+                </div>
+                <div class="doc-caption">Foto 3: Ruang Tamu</div>
+                <div class="doc-subcaption">Dokumentasi DTSEN No. 65</div>
+              </div>
+            ` : ''}
+
+            ${selectedRecord.fotoKamarMandi ? `
+              <div class="doc-card">
+                <div class="doc-img-container">
+                  <img class="doc-img" src="${getSafeBase64Url(selectedRecord.fotoKamarMandi)}" />
+                </div>
+                <div class="doc-caption">Foto 4: Kamar Mandi</div>
+                <div class="doc-subcaption">Dokumentasi DTSEN No. 66</div>
+              </div>
+            ` : ''}
+
+            ${selectedRecord.fotoRekeningListrik ? `
+              <div class="doc-card">
+                <div class="doc-img-container">
+                  <img class="doc-img" src="${getSafeBase64Url(selectedRecord.fotoRekeningListrik)}" />
+                </div>
+                <div class="doc-caption">Foto 5: Rekening Listrik</div>
+                <div class="doc-subcaption">Dokumentasi DTSEN No. 67</div>
+              </div>
+            ` : ''}
           </div>
+
+          ${selectedRecord.verificationForm ? (() => {
+            const vf = selectedRecord.verificationForm;
+            const esc = (raw: unknown): string =>
+              String(raw ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+            const sk = (selectedRecord.statusKeberadaan || vf.statusKeberadaan || 'DITEMUKAN').toUpperCase();
+            const isNonFound = sk !== 'DITEMUKAN' && ['PINDAH', 'TIDAK DITEMUKAN', 'MENOLAK DIDATA'].includes(sk);
+            if (isNonFound) {
+              return `
+                <div class="section-title">VI. RINGKASAN STATUS KEBERADAAN KELUARGA</div>
+                <div class="row-fullwidth" style="margin-bottom:8px;">
+                  <div class="label">ID Kunjungan</div>
+                  <div class="value">${esc(vf.visitId)} · Status Keberadaan: <strong>${esc(sk)}</strong> · Verifikator: ${esc(vf.verifierName)}</div>
+                </div>
+                <div class="row-fullwidth" style="margin-bottom:8px;">
+                  <div class="label">Keterangan</div>
+                  <div class="value">Pendataan sosial ekonomi, aset, dan anggota keluarga tidak diisi karena status keluarga: <strong>${esc(sk)}</strong>.</div>
+                </div>
+                <div class="row-fullwidth">
+                  <div class="label">Catatan Petugas</div>
+                  <div class="value">${esc(selectedRecord.catatanPemeriksa || '-')}</div>
+                </div>
+              `;
+            }
+            const qMap = new globalThis.Map(DTSEN_QUESTIONS.map(q => [q.id, q]));
+            const members = Array.isArray(vf.familyMembers) && vf.familyMembers.length > 0 ? vf.familyMembers : null;
+            const isMemberKey = (k: string) => {
+              if (!/^q\d+$/.test(k)) return false;
+              const num = Number(k.slice(1));
+              return num >= 51 && num <= 62;
+            };
+            const mainRows = Object.entries(vf.answers || {})
+              .filter(([k, v]) => /^q\d+$/.test(k) && (!members || !isMemberKey(k)) && String(v || '').trim().length > 0)
+              .sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1)))
+              .map(([k, v]) => {
+                const otherKey = `${k}_other`;
+                const displayVal = v === 'Yang lain:' && vf.answers[otherKey]
+                  ? `Yang lain: ${vf.answers[otherKey]}`
+                  : v;
+                const qMeta = qMap.get(k);
+                const labelText = qMeta ? `${qMeta.number}. ${qMeta.label}` : k.toUpperCase();
+                return `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:4px 6px; font-weight:700; width:42%;">${esc(labelText)}</td><td style="padding:4px 6px;">${esc(displayVal)}</td></tr>`;
+              })
+              .join('');
+            const membersHtml = members
+              ? `
+                <div style="margin-top:12px; font-size:11px; font-weight:700; color:#0f2440; text-transform:uppercase; letter-spacing:0.03em;">
+                  Data Anggota Keluarga (${members.length} orang) — Pertanyaan 51–62
+                </div>
+                ${members.map((m, idx) => {
+                  const mAns = m.answers || {};
+                  const relation = (mAns['q54'] || '').trim();
+                  const name = (m.namaAnggota || '').trim();
+                  const mRows = Object.entries(mAns)
+                    .filter(([k, v]) => isMemberKey(k) && String(v || '').trim().length > 0)
+                    .sort((a, b) => Number(a[0].slice(1)) - Number(b[0].slice(1)))
+                    .map(([k, v]) => {
+                      const otherKey = `${k}_other`;
+                      const displayVal = v === 'Yang lain:' && mAns[otherKey]
+                        ? `Yang lain: ${mAns[otherKey]}`
+                        : v;
+                      const qMeta = qMap.get(k);
+                      const labelText = qMeta ? `${qMeta.number}. ${qMeta.label}` : k.toUpperCase();
+                      return `<tr style="border-bottom:1px solid #e2e8f0;"><td style="padding:4px 6px; font-weight:600; width:42%;">${esc(labelText)}</td><td style="padding:4px 6px;">${esc(displayVal)}</td></tr>`;
+                    })
+                    .join('');
+                  return `
+                    <div style="margin-top:8px; border:1px solid #cbd5e1; border-radius:4px; overflow:hidden; page-break-inside:avoid;">
+                      <div style="background:#f1f5f9; padding:5px 8px; font-size:10px; font-weight:700; color:#0f2440; border-bottom:1px solid #cbd5e1;">
+                        Anggota Keluarga ${idx + 1}${relation ? ` — ${esc(relation)}` : ''}${name ? ` (${esc(name)})` : ''}
+                        <span style="font-weight:400; color:#475569; margin-left:6px;">ID: ${esc(m.id || `AK-${idx + 1}`)}</span>
+                      </div>
+                      ${mRows
+                        ? `<table class="info-table" style="width:100%; border-collapse:collapse; font-size:10px;">${mRows}</table>`
+                        : `<div style="padding:6px 8px; font-size:10px; color:#64748b; font-style:italic;">Belum ada jawaban Q51–Q62 untuk anggota ini.</div>`}
+                    </div>
+                  `;
+                }).join('')}
+              `
+              : '';
+            return `
+              <div class="section-title">VI. HASIL FORMULIR VERIFIKASI KUNJUNGAN FISIK (${esc(vf.formTitle)})</div>
+              <div class="row-fullwidth" style="margin-bottom:8px;">
+                <div class="label">ID Kunjungan</div>
+                <div class="value">${esc(vf.visitId)} · Keberadaan: <strong>${esc(sk)}</strong> · Status: ${esc(vf.statusPengisian)} · Verifikator: ${esc(vf.verifierName)}</div>
+              </div>
+              <table class="info-table" style="width:100%; border-collapse:collapse; font-size:10px;">
+                ${mainRows}
+              </table>
+              ${membersHtml}
+            `;
+          })() : ''}
 
           <div class="signatures-container">
             <div class="sig-box">
@@ -6240,7 +6654,7 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
               const paginatedRecords = filteredRecords.slice(startIdx, endIdx);
 
               const hasActiveFilters = Boolean(
-                searchQuery || filterKecamatan || filterKelurahan || filterKunjungan ||
+                searchQuery || filterKecamatan || filterKelurahan || filterKunjungan || filterKeberadaan ||
                 filterStatus || selectedFacilitatorFilter !== 'all' || selectedPendataFilter !== 'all' ||
                 filterStartMonth || filterStartYear || filterEndMonth || filterEndYear ||
                 filterVerifStartDate || filterVerifEndDate
@@ -6579,6 +6993,34 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                       </div>
                     </div>
 
+                    {/* Filter Status Keberadaan Keluarga */}
+                    <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-slate-100">
+                      <span className="text-[11px] font-semibold text-slate-500 mr-1">Keberadaan Keluarga:</span>
+                      {[
+                        { value: '', label: 'Semua' },
+                        ...STATUS_KEBERADAAN_OPTIONS.map(opt => ({ value: opt.value, label: opt.label })),
+                        { value: '__EMPTY__', label: 'Belum Diisi' }
+                      ].map(item => {
+                        const isActive = filterKeberadaan === item.value;
+                        const meta = item.value && item.value !== '__EMPTY__' ? getStatusKeberadaanMeta(item.value) : null;
+                        return (
+                          <button
+                            key={item.value || 'all'}
+                            type="button"
+                            onClick={() => setFilterKeberadaan(item.value)}
+                            className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                              isActive
+                                ? (meta ? `${meta.badgeClass} ring-1 ring-current/20` : 'bg-[#0f2440] text-white border-[#0f2440]')
+                                : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                            }`}
+                          >
+                            {meta && <span className={`w-1.5 h-1.5 rounded-full ${meta.dotClass}`} />}
+                            {item.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
                     {showAdvancedFilters && (
                       <div className="pt-3.5 border-t border-slate-100 flex flex-col gap-4 animate-fadeIn">
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -6797,9 +7239,15 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                             : isReverify
                               ? RefreshCw
                               : Clock;
+                          const keberadaanMeta = getStatusKeberadaanMeta(
+                            rec.statusKeberadaan || rec.status_keberadaan || rec.verificationForm?.statusKeberadaan
+                          );
                           const photoCount = [
                             rec.fotoKkKtp || rec.foto_ktp_url,
                             rec.fotoDepanRumah || rec.foto_hunian_url,
+                            rec.fotoRuangTamu || rec.verificationForm?.fotoRuangTamu,
+                            rec.fotoKamarMandi || rec.verificationForm?.fotoKamarMandi,
+                            rec.fotoRekeningListrik || rec.verificationForm?.fotoRekeningListrik,
                             rec.dokumentasiBukti
                           ].filter(Boolean).length;
 
@@ -6828,6 +7276,12 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
                                   <p className="text-[11px] text-slate-400 mt-0.5 truncate">
                                     Kel. {rec.kelurahan || '-'} · Kec. {rec.kecamatan || '-'}
                                   </p>
+                                  {keberadaanMeta && (
+                                    <span className={`mt-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold tracking-wide ${keberadaanMeta.badgeClass}`}>
+                                      <span className={`w-1.5 h-1.5 rounded-full ${keberadaanMeta.dotClass}`} />
+                                      {keberadaanMeta.label}
+                                    </span>
+                                  )}
                                 </div>
 
                                 <div className="flex items-center gap-0.5 shrink-0">
@@ -7871,424 +8325,59 @@ Ibu Rosmawati mengadu karena anaknya yang umur 12 tahun tidak bisa melanjutkan s
       )}
 
       {showVerifierModal && selectedVerifierRecord && (
-        <div id="verifier-modal" className="fixed inset-0 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 font-sans">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200 max-w-lg w-full p-6 animate-scaleIn max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-150">
-              <div className="flex items-center gap-2">
-                <span className="p-1 rounded bg-emerald-50 text-emerald-700 text-[10px] font-black uppercase">AUDIT LAPANGAN</span>
-                <h4 className="text-xs font-black text-slate-800 uppercase tracking-wider">Verifikasi Kunjungan Fisik</h4>
-              </div>
-              <button
-                type="button"
-                onClick={() => { setShowVerifierModal(false); setSelectedVerifierRecord(null); }}
-                className="text-slate-400 hover:text-slate-600 font-extrabold text-sm cursor-pointer"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleConfirmVerifierVisit} className="flex flex-col gap-4 mt-4 text-slate-800">
-              <div>
-                <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest leading-none">KLIEN KUNJUNGAN</p>
-                <h3 className="text-sm font-bold text-slate-900 mt-1">{selectedVerifierRecord.namaKlien}</h3>
-                <p className="text-xs text-slate-500 mt-0.5">Kelurahan {selectedVerifierRecord.kelurahan}, Kecamatan {selectedVerifierRecord.kecamatan}</p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider">Nama Pendata Lapangan *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Nama Lengkap Penjajak"
-                    value={verifierNamaPendata}
-                    onChange={(e) => setVerifierNamaPendata(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-600 font-sans"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider">Tanggal Pemeriksaan Fisik *</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Hari, Tanggal Bulan Tahun"
-                    value={verifierDate}
-                    onChange={(e) => setVerifierDate(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-600 font-sans"
-                  />
-                </div>
-              </div>
-
-              {/* ⚙️ PENGATURAN RESOLUSI & STORAGE IMPACT */}
-              <div id="camera-upload-settings" className="border border-slate-200/80 p-3.5 rounded-2xl bg-slate-50 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm">⚙️</span>
-                    <span className="text-[10px] font-black text-slate-700 uppercase tracking-wider block">Konfigurasi Kamera &amp; Unggah</span>
-                  </div>
-                  <span className="text-[9px] font-bold px-2 py-0.5 rounded bg-slate-200 text-slate-700 font-mono">
-                    Mode Aktif: {photoResolutionMode === 'high' ? 'HD' : 'Standard'}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => changePhotoResolutionMode('standard')}
-                    className={`p-2.5 rounded-xl border flex flex-col items-start gap-1 text-left transition-all cursor-pointer ${
-                      photoResolutionMode === 'standard'
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-500'
-                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-650'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-indigo-500"></span>
-                      <span className="text-xs font-bold font-sans">Kualitas Standar</span>
-                    </div>
-                    <span className="text-[9px] font-normal leading-normal text-slate-500">
-                      Resolusi 480px, Sangat Ringan (~28 KB/foto). Hemat kuota daerah minim sinyal.
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => changePhotoResolutionMode('high')}
-                    className={`p-2.5 rounded-xl border flex flex-col items-start gap-1 text-left transition-all cursor-pointer ${
-                      photoResolutionMode === 'high'
-                        ? 'border-indigo-600 bg-indigo-50 text-indigo-900 ring-1 ring-indigo-500'
-                        : 'border-slate-200 bg-white hover:bg-slate-50 text-slate-655'
-                    }`}
-                  >
-                    <div className="flex items-center gap-1">
-                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                      <span className="text-xs font-bold font-sans">Klaritas Tinggi (HD)</span>
-                    </div>
-                    <span className="text-[9px] font-normal leading-normal text-slate-500">
-                      Resolusi 960px, Super Tajam (~115 KB/foto). Teks KTP/KK terpantau jernih.
-                    </span>
-                  </button>
-                </div>
-
-                {/* STORAGE IMPACT INDICATOR BAR */}
-                <div className="pt-2 border-t border-slate-150/50">
-                  <div className="flex justify-between text-[9px] text-slate-500 font-semibold mb-1">
-                    <span>Estimasi Beban Penyimpanan (Storage Impact):</span>
-                    <span className={photoResolutionMode === 'high' ? 'text-amber-600 font-black' : 'text-emerald-600 font-black'}>
-                      {photoResolutionMode === 'high' ? 'Sedang-Tinggi (~115 KB)' : 'Sangat Rendah (~28 KB)'}
-                    </span>
-                  </div>
-                  <div className="w-full bg-slate-200 rounded-full h-1.5 overflow-hidden">
-                    <div 
-                      className={`h-full transition-all duration-300 rounded-full ${
-                        photoResolutionMode === 'high' ? 'w-[75%] bg-amber-500' : 'w-[20%] bg-emerald-500'
-                      }`}
-                    ></div>
-                  </div>
-                  <p className="text-[8px] text-slate-450 italic mt-1 leading-normal">
-                    * Sistem memproses gambar melalui canvas lokal pada browser perangkat petugas sebelum pengiriman database demi efisiensi tinggi.
-                  </p>
-                </div>
-              </div>
-
-              {/* KK/KTP Dokumen Section */}
-              <div className="border border-slate-150 p-3 rounded-2xl bg-slate-50/50 space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-[10px] font-black text-slate-650 uppercase tracking-wider block">📷 Ambil &amp; Upload Foto KK / KTP (Wajib) *</span>
-                  {verifierFotoKkKtp && (
-                    <button 
-                      type="button" 
-                      onClick={() => setVerifierFotoKkKtp('')} 
-                      className="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer"
-                    >
-                      Hapus
-                    </button>
-                  )}
-                </div>
-                
-                {verifierFotoKkKtp ? (
-                  <div className="relative h-28 rounded-xl overflow-hidden border border-slate-300">
-                    <img src={memoizedVerifierFotoKkKtp} className="w-full h-full object-cover" alt="KK/KTP Preview" />
-                    <div className="absolute inset-x-0 bottom-0 bg-slate-900/60 p-1.5 text-center text-[10px] text-white font-bold leading-none">
-                      Preview Berkas KK/KTP Siap Simpan
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2">
-                    {/* Live Camera Option */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCameraTargetName('Foto Kartu Keluarga / KTP');
-                        setOnPhotoCapture(() => setVerifierFotoKkKtp);
-                        setCameraModalOpen(true);
-                        startLiveCamera(cameraFacingMode);
-                      }}
-                      className="h-14 border border-dashed border-emerald-300 rounded-xl flex flex-col items-center justify-center bg-emerald-50 hover:bg-emerald-100 transition-colors cursor-pointer text-emerald-800 text-[10px] font-medium animate-pulse"
-                    >
-                      <Camera className="w-4 h-4 mb-0.5 text-emerald-600" />
-                      <span className="font-bold">Ambil &amp; Geotag (Live)</span>
-                    </button>
-
-                    {/* File Upload Option */}
-                    <label className="h-14 border border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center bg-white hover:bg-slate-100 transition-colors cursor-pointer text-slate-650 text-[10px] font-medium text-center">
-                      <Upload className="w-4 h-4 mb-0.5 text-slate-450" />
-                      <span>Upload &amp; Kompres</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        required={!verifierFotoKkKtp}
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            handleImageUploadHelper(file, setVerifierFotoKkKtp);
-                          }
-                        }}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-
-              {/* Foto Depan Rumah Section */}
-              <div className="border border-slate-150 p-3 rounded-2xl bg-slate-50/50 space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-[10px] font-black text-slate-655 uppercase tracking-wider block">🏠 Ambil &amp; Upload Foto Depan RUMAH (Wajib) *</span>
-                  {verifierFotoDepanRumah && (
-                    <button 
-                      type="button" 
-                      onClick={() => setVerifierFotoDepanRumah('')} 
-                      className="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer"
-                    >
-                      Hapus
-                    </button>
-                  )}
-                </div>
-                
-                {verifierFotoDepanRumah ? (
-                  <div className="relative h-28 rounded-xl overflow-hidden border border-slate-300">
-                    <img src={memoizedVerifierFotoDepanRumah} className="w-full h-full object-cover" alt="Foto Depan Rumah Preview" />
-                    <div className="absolute inset-x-0 bottom-0 bg-slate-900/60 p-1.5 text-center text-[10px] text-white font-bold leading-none">
-                      Preview Depan Rumah Siap Simpan
-                    </div>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2">
-                    {/* Live Camera Option */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCameraTargetName('Foto Depan Rumah Utama');
-                        setOnPhotoCapture(() => setVerifierFotoDepanRumah);
-                        setCameraModalOpen(true);
-                        startLiveCamera(cameraFacingMode);
-                      }}
-                      className="h-14 border border-dashed border-emerald-300 rounded-xl flex flex-col items-center justify-center bg-emerald-50 hover:bg-emerald-100 transition-colors cursor-pointer text-emerald-800 text-[10px] font-medium animate-pulse"
-                    >
-                      <Camera className="w-4 h-4 mb-0.5 text-emerald-600" />
-                      <span className="font-bold">Ambil &amp; Geotag (Live)</span>
-                    </button>
-
-                    {/* File Upload Option */}
-                    <label className="h-14 border border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center bg-white hover:bg-slate-100 transition-colors cursor-pointer text-slate-650 text-[10px] font-medium text-center">
-                      <Upload className="w-4 h-4 mb-0.5 text-slate-450" />
-                      <span>Upload &amp; Kompres</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        required={!verifierFotoDepanRumah}
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            handleImageUploadHelper(file, setVerifierFotoDepanRumah);
-                          }
-                        }}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                )}
-              </div>
-
-              {/* Foto Kontrol Lapangan Section */}
-              <div className="border border-slate-150 p-3 rounded-2xl bg-slate-50/50 space-y-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-[10px] font-black text-slate-650 uppercase tracking-wider block">📷 Ambil &amp; Upload Foto Kontrol Kunjungan (Opsional)</span>
-                  {verifierPhoto && (
-                    <button 
-                      type="button" 
-                      onClick={() => setVerifierPhoto('')} 
-                      className="text-[10px] text-rose-600 font-bold hover:underline cursor-pointer"
-                    >
-                      Hapus
-                    </button>
-                  )}
-                </div>
-                
-                {verifierPhoto ? (
-                   <div className="relative h-28 rounded-xl overflow-hidden border border-slate-300">
-                     <img src={memoizedVerifierPhoto} className="w-full h-full object-cover" alt="Foto Kontrol Lapangan Preview" />
-                     <div className="absolute inset-x-0 bottom-0 bg-slate-900/60 p-1.5 text-center text-[10px] text-white font-bold leading-none">
-                       Preview Kontrol Kunjungan Siap Simpan
-                     </div>
-                   </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2">
-                    {/* Live Camera Option */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCameraTargetName('Foto Kontrol Lapangan');
-                        setOnPhotoCapture(() => setVerifierPhoto);
-                        setCameraModalOpen(true);
-                        startLiveCamera(cameraFacingMode);
-                      }}
-                      className="h-14 border border-dashed border-emerald-300 rounded-xl flex flex-col items-center justify-center bg-emerald-50 hover:bg-emerald-100 transition-colors cursor-pointer text-emerald-800 text-[10px] font-medium animate-pulse"
-                    >
-                      <Camera className="w-4 h-4 mb-0.5 text-emerald-600" />
-                      <span className="font-bold">Ambil &amp; Geotag (Live)</span>
-                    </button>
-
-                    {/* File Upload Option */}
-                    <label className="h-14 border border-dashed border-slate-300 rounded-xl flex flex-col items-center justify-center bg-white hover:bg-slate-100 transition-colors cursor-pointer text-slate-650 text-[10px] font-medium text-center">
-                      <Upload className="w-4 h-4 mb-0.5 text-slate-450" />
-                      <span>Upload &amp; Kompres</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) {
-                            handleImageUploadHelper(file, setVerifierPhoto);
-                          }
-                        }}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                )}
-
-                <div className="mt-2 pt-1 border-t border-slate-150/40">
-                  <span className="text-[9px] font-bold text-slate-500 uppercase tracking-tight block mb-1">Rujukan Cepat / Pilihan Preset Lapangan:</span>
-                  <div className="grid grid-cols-4 gap-2">
-                    {[
-                      { id: 'img1', url: 'https://images.unsplash.com/photo-1542831371-29b0f74f9713?auto=format&fit=crop&q=80&w=400', label: 'Studi Poverty' },
-                      { id: 'img2', url: 'https://images.unsplash.com/photo-1584824486509-112e4181ff6b?auto=format&fit=crop&q=80&w=400', label: 'Arsip Dokumen' },
-                      { id: 'img3', url: 'https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?auto=format&fit=crop&q=80&w=400', label: 'Dinding Papan' },
-                      { id: 'img4', url: 'https://images.unsplash.com/photo-1516880711640-ef7db81be3e1?auto=format&fit=crop&q=80&w=400', label: 'Rumah Sederhana' }
-                    ].map((img) => (
-                      <button
-                        key={img.id}
-                        type="button"
-                        onClick={() => setVerifierPhoto(img.url)}
-                        className={`relative overflow-hidden h-10 rounded-lg border-2 transition-all cursor-pointer ${
-                          verifierPhoto === img.url ? 'border-emerald-650 shadow-md scale-102' : 'border-slate-150 hover:border-slate-300'
-                        }`}
-                      >
-                        <img src={img.url} className="w-full h-full object-cover" alt={img.label} referrerPolicy="no-referrer" />
-                        {verifierPhoto === img.url && (
-                          <div className="absolute inset-0 bg-emerald-600/30 flex items-center justify-center text-white text-[10px] font-bold font-sans">
-                            ✓
-                          </div>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <p className="text-[9px] text-slate-445 italic mt-1 leading-normal font-sans">
-                  * Gambar di atas mewakili rujukan audit ops geospasial opsional oleh Dinsos Kota Tanjungbalai atau hasil pengambilan lapangan.
-                </p>
-              </div>
-
-              {/* Real-time Surveyor Geolocation Coordinates HUD */}
-              <div className="bg-slate-900 text-slate-100 p-3.5 rounded-2xl border border-slate-800 space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-[9px] font-black tracking-widest text-emerald-400 uppercase flex items-center gap-1.5 font-mono">
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse inline-block"></span>
-                    TELEMETRI GEOLOKASI (KUNJUNGAN FISIK LAPANGAN)
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <span className="text-[8.5px] bg-emerald-500/15 text-emerald-400 font-black px-2 py-0.5 rounded-md border border-emerald-500/30 uppercase tracking-wider animate-pulse flex items-center gap-1">
-                      📡 Auto-GPS Aktif
-                    </span>
-                    <button 
-                      type="button"
-                      onClick={async () => {
-                        const geo = await getGeotagCoordinates();
-                        setVerifierLat(geo.latitude);
-                        setVerifierLng(geo.longitude);
-                      }}
-                      className="text-[9px] text-sky-400 hover:text-sky-300 font-extrabold hover:underline font-sans cursor-pointer uppercase tracking-tight"
-                    >
-                      Segarkan GPS
-                    </button>
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-                  <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800/80">
-                    <span className="text-[8px] text-slate-450 block uppercase tracking-wider font-sans mb-0.5">📍 Latitude Fisik</span>
-                    <span className="text-white font-bold text-xs tracking-wider">{verifierLat !== null ? verifierLat.toFixed(6) : 'Mencari...'}</span>
-                  </div>
-                  <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800/80">
-                    <span className="text-[8px] text-slate-450 block uppercase tracking-wider font-sans mb-0.5">🌐 Longitude Fisik</span>
-                    <span className="text-white font-bold text-xs tracking-wider">{verifierLng !== null ? verifierLng.toFixed(6) : 'Mencari...'}</span>
-                  </div>
-                </div>
-                <p className="text-[9px] text-slate-400 leading-normal italic font-sans">
-                  💡 <b>Fisik vs KK:</b> Koordinat ini diambil presisi saat pengambilan gambar / upload dokumen langsung di lokasi rumah warga. Hal ini memastikan posisi rumah diidentifikasi secara akurat meskipun berbeda dari alamat KTP/Kartu Keluarga.
-                </p>
-              </div>
-
-              <div>
-                <label className="text-[10px] font-black text-slate-500 block mb-1 uppercase tracking-wider">Catatan Kualifikasi &amp; Field Report *</label>
-                <textarea
-                  rows={3}
-                  required
-                  placeholder="Tulis uraian kondisi fisik rumah, kelayakan, serta persetujuan ke DTKS..."
-                  value={verifierNotes}
-                  onChange={(e) => setVerifierNotes(e.target.value)}
-                  className="w-full bg-slate-50 border border-slate-200 text-xs px-3.5 py-2.5 rounded-xl text-slate-800 focus:outline-none focus:border-emerald-600 resize-none font-sans leading-relaxed"
-                />
-                
-                {/* Quick notes chips */}
-                <div className="flex flex-wrap gap-1.5 mt-2">
-                  {[
-                    "Kondisi rumah sesuai instrumen kualifikasi kemiskinan (lantai kayu, dinding papan lapuk).",
-                    "Klien lansia sebatang kara dan sangat layak mendapat rujukan Bantuan Sosial DTKS.",
-                    "Validasi geospasial cocok, beralas tanah liat tanpa fasilitas sanitasi higienis."
-                  ].map((chipValue, index) => (
-                    <button
-                      key={index}
-                      type="button"
-                      onClick={() => setVerifierNotes(chipValue)}
-                      className="text-[9px] bg-slate-100 hover:bg-slate-200 text-slate-650 px-2 py-1 rounded-lg text-left transition-colors font-sans truncate max-w-full font-bold cursor-pointer"
-                    >
-                      💡 Chip {index + 1}: {chipValue.substring(0, 35)}...
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2.5 mt-4 pt-3 border-t border-slate-150 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => { setShowVerifierModal(false); setSelectedVerifierRecord(null); }}
-                  className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-650 rounded-xl text-xs font-bold transition-all cursor-pointer uppercase tracking-tight"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 uppercase tracking-wider shadow-md"
-                >
-                  📝 Simpan &amp; Verifikasi
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <VerificationWizard
+          record={selectedVerifierRecord}
+          verifierSessionName={session?.name || verifierNamaPendata || 'Petugas STEMPEL KITO'}
+          verifierSessionRole={userRole}
+          initialNamaPendata={verifierNamaPendata}
+          initialDate={verifierDate}
+          initialNotes={verifierNotes}
+          initialFotoKkKtp={verifierFotoKkKtp}
+          initialFotoDepanRumah={verifierFotoDepanRumah}
+          initialFotoKontrol={verifierPhoto}
+          initialFotoRuangTamu={
+            selectedVerifierRecord.fotoRuangTamu ||
+            selectedVerifierRecord.verificationForm?.fotoRuangTamu ||
+            photosArchiveCache[selectedVerifierRecord.id]?.fotoRuangTamu ||
+            ''
+          }
+          initialFotoKamarMandi={
+            selectedVerifierRecord.fotoKamarMandi ||
+            selectedVerifierRecord.verificationForm?.fotoKamarMandi ||
+            photosArchiveCache[selectedVerifierRecord.id]?.fotoKamarMandi ||
+            ''
+          }
+          initialFotoRekeningListrik={
+            selectedVerifierRecord.fotoRekeningListrik ||
+            selectedVerifierRecord.verificationForm?.fotoRekeningListrik ||
+            photosArchiveCache[selectedVerifierRecord.id]?.fotoRekeningListrik ||
+            ''
+          }
+          initialLat={verifierLat}
+          initialLng={verifierLng}
+          photoResolutionMode={photoResolutionMode}
+          onChangeResolutionMode={changePhotoResolutionMode}
+          onRefreshGPS={async () => {
+            const geo = await getGeotagCoordinates();
+            setVerifierLat(geo.latitude);
+            setVerifierLng(geo.longitude);
+            return geo;
+          }}
+          onOpenCamera={(targetLabel, callback) => {
+            setCameraTargetName(targetLabel);
+            setOnPhotoCapture(() => callback);
+            setCameraModalOpen(true);
+            startLiveCamera(cameraFacingMode);
+          }}
+          onUploadFile={(file, callback) => {
+            handleImageUploadHelper(file, callback);
+          }}
+          onClose={() => {
+            setShowVerifierModal(false);
+            setSelectedVerifierRecord(null);
+          }}
+          onSubmit={handleSaveWizardVerification}
+        />
       )}
 
       {/* 📷 MODAL KAMERA GEOTAGGING REAL-TIME */}

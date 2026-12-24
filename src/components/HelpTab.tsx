@@ -123,9 +123,13 @@ function setupSheet() {
     "Catatan Petugas Lapangan",
     "Petugas Penginput",
     "Petugas Pendata (Verifier)",
-    "Foto KK/KTP (Base64)",
-    "Foto Depan Rumah (Base64)",
-    "Foto Kontrol Kunjungan (Base64)"
+    "Foto KK/KTP (URL/Base64)",
+    "Foto Depan Rumah (URL/Base64)",
+    "Foto Kontrol Kunjungan (URL/Base64)",
+    "Foto Ruang Tamu (URL/Base64)",
+    "Foto Kamar Mandi (URL/Base64)",
+    "Foto Rekening Listrik (URL/Base64)",
+    "Status Keberadaan Keluarga"
   ];
 
   // 1. Setup Laporan Sheet (Aktif / Belum Dikunjungi)
@@ -299,7 +303,9 @@ function moveVisitedToArchive() {
       "Sumber Penerangan Utama", "Kondisi Fasilitas Sanitasi MCK", "Penghasilan Bulanan",
       "Deskripsi Pengaduan", "Jenis Usulan Layanan", "Status Verifikasi Kunjungan",
       "Tanggal Verifikasi", "Catatan Petugas Lapangan", "Petugas Penginput", "Petugas Pendata (Verifier)",
-      "Foto KK/KTP (Base64)", "Foto Depan Rumah (Base64)", "Foto Kontrol Kunjungan (Base64)"
+      "Foto KK/KTP (URL/Base64)", "Foto Depan Rumah (URL/Base64)", "Foto Kontrol Kunjungan (URL/Base64)",
+      "Foto Ruang Tamu (URL/Base64)", "Foto Kamar Mandi (URL/Base64)", "Foto Rekening Listrik (URL/Base64)",
+      "Status Keberadaan Keluarga"
     ];
     sheetArch.getRange(1, 1, 1, headersRec.length).setValues([headersRec]);
     sheetArch.getRange(1, 1, 1, headersRec.length).setBackground("#0284c7").setFontColor("#ffffff").setFontWeight("bold");
@@ -312,7 +318,10 @@ function moveVisitedToArchive() {
     return;
   }
   
-  const values = sheetRec.getRange(2, 1, lastRow - 1, 26).getValues();
+  ensurePhotoHeaders(sheetRec);
+  ensurePhotoHeaders(sheetArch);
+  const archCols = Math.min(30, Math.max(26, sheetRec.getLastColumn()));
+  const values = sheetRec.getRange(2, 1, lastRow - 1, archCols).getValues();
   let movedCount = 0;
   
   // Memproses dari baris paling bawah agar tidak merusak urutan index saat baris dihapus
@@ -558,7 +567,7 @@ function doGet(e) {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-// Mengambil foto spesifik milik 1 klien saat diklik (On-Demand Loading < 0.5 detik)
+// Mengambil 6 foto spesifik milik 1 klien saat diklik (On-Demand Loading < 0.5 detik)
 function getRecordPhotos(targetId) {
   if (!targetId) return { status: "error", message: "ID kosong" };
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -575,18 +584,31 @@ function getRecordPhotos(targetId) {
     const idValues = sheet.getRange(2, 1, lastRow - 1, 1).getValues();
     for (let i = 0; i < idValues.length; i++) {
       if (String(idValues[i][0]).trim() === cleanId) {
-        const photoRow = sheet.getRange(i + 2, 24, 1, 3).getValues()[0];
+        const numPhotoCols = Math.min(6, Math.max(3, sheet.getLastColumn() - 23));
+        const photoRow = sheet.getRange(i + 2, 24, 1, numPhotoCols).getValues()[0];
         return {
           status: "success",
           id: cleanId,
           fotoKkKtp: photoRow[0] ? String(photoRow[0]) : "",
           fotoDepanRumah: photoRow[1] ? String(photoRow[1]) : "",
-          dokumentasiBukti: photoRow[2] ? String(photoRow[2]) : ""
+          dokumentasiBukti: photoRow[2] ? String(photoRow[2]) : "",
+          fotoRuangTamu: photoRow[3] ? String(photoRow[3]) : "",
+          fotoKamarMandi: photoRow[4] ? String(photoRow[4]) : "",
+          fotoRekeningListrik: photoRow[5] ? String(photoRow[5]) : ""
         };
       }
     }
   }
-  return { status: "not_found", id: cleanId, fotoKkKtp: "", fotoDepanRumah: "", dokumentasiBukti: "" };
+  return {
+    status: "not_found",
+    id: cleanId,
+    fotoKkKtp: "",
+    fotoDepanRumah: "",
+    dokumentasiBukti: "",
+    fotoRuangTamu: "",
+    fotoKamarMandi: "",
+    fotoRekeningListrik: ""
+  };
 }
 
 // Mengambil daftar akun fasilitator saja (Login/Registrasi instan < 0.5 detik)
@@ -621,8 +643,8 @@ function getFacilitatorsOnly() {
 }
 
 // Mengambil seluruh data laporan dan petugas (Menggabungkan Sheet Aktif + Arsip secara Ringan ~750 KB)
-// Catatan: Kolom 24-26 (Base64 Foto) TIDAK dibaca saat pemuatan daftar massal agar tidak melebihi batas 50MB Google Apps Script (Error 404).
-// Foto dimuat secara instan per klien melalui getRecordPhotos(id) saat nama warga diklik.
+// Catatan: Kolom 24-29 (6 Foto URL/Base64) TIDAK dibaca saat pemuatan daftar massal agar tidak melebihi batas 50MB Google Apps Script.
+// Foto dimuat secara instan per klien melalui getRecordPhotos(id) saat nama warga diklik (plus 15 kunjungan terbaru di Arsip langsung ikut dimuat).
 function getInitialData(params) {
   params = params || {};
   const includeAllPhotos = String(params.includePhotos || "") === "1";
@@ -634,10 +656,17 @@ function getInitialData(params) {
   if (sheetRec) {
     const lastRow = sheetRec.getLastRow();
     if (lastRow > 1) {
-      const numCols = includeAllPhotos ? 26 : 23;
+      const maxColsRec = Math.min(30, Math.max(23, sheetRec.getLastColumn()));
+      const numCols = includeAllPhotos ? maxColsRec : 23;
       const values = sheetRec.getRange(2, 1, lastRow - 1, numCols).getValues();
+      const statusKeberadaanRec = (!includeAllPhotos && sheetRec.getLastColumn() >= 30)
+        ? sheetRec.getRange(2, 30, lastRow - 1, 1).getValues()
+        : null;
       for (let i = 0; i < values.length; i++) {
         const row = values[i];
+        const skVal = includeAllPhotos
+          ? (row[29] ? String(row[29]) : "")
+          : (statusKeberadaanRec && statusKeberadaanRec[i][0] ? String(statusKeberadaanRec[i][0]) : "");
         records.push({
           id: String(row[0]),
           kecamatan: String(row[1]),
@@ -664,7 +693,11 @@ function getInitialData(params) {
           namaPendata: row[22] ? String(row[22]) : "",
           fotoKkKtp: includeAllPhotos && row[23] ? String(row[23]) : "",
           fotoDepanRumah: includeAllPhotos && row[24] ? String(row[24]) : "",
-          dokumentasiBukti: includeAllPhotos && row[25] ? String(row[25]) : ""
+          dokumentasiBukti: includeAllPhotos && row[25] ? String(row[25]) : "",
+          fotoRuangTamu: includeAllPhotos && row[26] ? String(row[26]) : "",
+          fotoKamarMandi: includeAllPhotos && row[27] ? String(row[27]) : "",
+          fotoRekeningListrik: includeAllPhotos && row[28] ? String(row[28]) : "",
+          statusKeberadaan: skVal
         });
       }
     }
@@ -675,21 +708,29 @@ function getInitialData(params) {
   if (sheetArch) {
     const lastRowArch = sheetArch.getLastRow();
     if (lastRowArch > 1) {
-      const numColsArch = includeAllPhotos ? 26 : 23;
+      const maxColsArch = Math.min(30, Math.max(23, sheetArch.getLastColumn()));
+      const numColsArch = includeAllPhotos ? maxColsArch : 23;
       const valuesArch = sheetArch.getRange(2, 1, lastRowArch - 1, numColsArch).getValues();
-      // Ambil foto untuk 15 kunjungan paling baru di bagian bawah Sheet Arsip agar langsung tampil
+      const statusKeberadaanArch = (!includeAllPhotos && sheetArch.getLastColumn() >= 30)
+        ? sheetArch.getRange(2, 30, lastRowArch - 1, 1).getValues()
+        : null;
+      // Ambil ke-6 foto untuk 15 kunjungan paling baru di bagian bawah Sheet Arsip agar langsung tampil
       const recentPhotoRowsCount = Math.min(15, lastRowArch - 1);
       const recentPhotoStartRow = Math.max(2, lastRowArch - recentPhotoRowsCount + 1);
       const recentPhotosMap = {};
       if (!includeAllPhotos && recentPhotoRowsCount > 0) {
+        const numRecentPhotoCols = Math.min(6, Math.max(3, sheetArch.getLastColumn() - 23));
         const recentIds = sheetArch.getRange(recentPhotoStartRow, 1, recentPhotoRowsCount, 1).getValues();
-        const recentPhotos = sheetArch.getRange(recentPhotoStartRow, 24, recentPhotoRowsCount, 3).getValues();
+        const recentPhotos = sheetArch.getRange(recentPhotoStartRow, 24, recentPhotoRowsCount, numRecentPhotoCols).getValues();
         for (let r = 0; r < recentIds.length; r++) {
           const rId = String(recentIds[r][0]).trim();
           recentPhotosMap[rId] = [
             recentPhotos[r][0] ? String(recentPhotos[r][0]) : "",
             recentPhotos[r][1] ? String(recentPhotos[r][1]) : "",
-            recentPhotos[r][2] ? String(recentPhotos[r][2]) : ""
+            recentPhotos[r][2] ? String(recentPhotos[r][2]) : "",
+            recentPhotos[r][3] ? String(recentPhotos[r][3]) : "",
+            recentPhotos[r][4] ? String(recentPhotos[r][4]) : "",
+            recentPhotos[r][5] ? String(recentPhotos[r][5]) : ""
           ];
         }
       }
@@ -699,6 +740,9 @@ function getInitialData(params) {
         const recId = String(row[0]).trim();
         const pendataRow = row[22] ? String(row[22]) : "";
         const recentP = recentPhotosMap[recId];
+        const skValArch = includeAllPhotos
+          ? (row[29] ? String(row[29]) : "")
+          : (statusKeberadaanArch && statusKeberadaanArch[i][0] ? String(statusKeberadaanArch[i][0]) : "");
 
         records.push({
           id: recId,
@@ -726,7 +770,11 @@ function getInitialData(params) {
           namaPendata: pendataRow,
           fotoKkKtp: includeAllPhotos ? (row[23] ? String(row[23]) : "") : (recentP ? recentP[0] : ""),
           fotoDepanRumah: includeAllPhotos ? (row[24] ? String(row[24]) : "") : (recentP ? recentP[1] : ""),
-          dokumentasiBukti: includeAllPhotos ? (row[25] ? String(row[25]) : "") : (recentP ? recentP[2] : "")
+          dokumentasiBukti: includeAllPhotos ? (row[25] ? String(row[25]) : "") : (recentP ? recentP[2] : ""),
+          fotoRuangTamu: includeAllPhotos ? (row[26] ? String(row[26]) : "") : (recentP ? recentP[3] : ""),
+          fotoKamarMandi: includeAllPhotos ? (row[27] ? String(row[27]) : "") : (recentP ? recentP[4] : ""),
+          fotoRekeningListrik: includeAllPhotos ? (row[28] ? String(row[28]) : "") : (recentP ? recentP[5] : ""),
+          statusKeberadaan: skValArch
         });
       }
     }
@@ -944,7 +992,38 @@ function saveBase64ToDrive(base64Data, filenamePrefix, clientId) {
   }
 }
 
-// Sinkronisasi Catatan Laporan Pengaduan secara dinamis (Aktif vs Arsip)
+// Memastikan header kolom 27-30 untuk 3 foto tambahan DTSEN & Status Keberadaan Keluarga tersedia tanpa menghapus data lama
+function ensurePhotoHeaders(sheet) {
+  if (!sheet) return;
+  const extraHeaders = [
+    "Foto Ruang Tamu (URL/Base64)",
+    "Foto Kamar Mandi (URL/Base64)",
+    "Foto Rekening Listrik (URL/Base64)",
+    "Status Keberadaan Keluarga"
+  ];
+  const currentHeader = sheet.getRange(1, 27, 1, 4).getValues()[0];
+  let needsUpdate = false;
+  for (let i = 0; i < 4; i++) {
+    if (!String(currentHeader[i] || "").trim()) {
+      needsUpdate = true;
+      break;
+    }
+  }
+  if (needsUpdate) {
+    const headerRange = sheet.getRange(1, 27, 1, 4);
+    headerRange.setValues([extraHeaders]);
+    const baseBg = sheet.getRange(1, 24).getBackground() || "#0f766e";
+    headerRange.setBackground(baseBg)
+               .setFontColor("#ffffff")
+               .setFontWeight("bold")
+               .setFontFamily("Inter")
+               .setFontSize(10)
+               .setHorizontalAlignment("center")
+               .setVerticalAlignment("middle");
+  }
+}
+
+// Sinkronisasi Catatan Laporan Pengaduan secara dinamis (Aktif vs Arsip) - Mendukung 6 Foto Dokumentasi
 function syncRecord(data) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sheetRec = ss.getSheetByName(SHEET_RECORDS);
@@ -965,6 +1044,7 @@ function syncRecord(data) {
   // Tentukan lembar target penyimpanan dan lembar pembersihan
   const targetSheet = isVisited ? sheetArch : sheetRec;
   const cleanupSheet = isVisited ? sheetRec : sheetArch;
+  ensurePhotoHeaders(targetSheet);
   
   // 1. Cari & Simpan pada Lembar Target
   const lastRowTarget = targetSheet.getLastRow();
@@ -972,10 +1052,11 @@ function syncRecord(data) {
   let existingRowData = null;
   if (lastRowTarget > 1) {
     const valuesTarget = targetSheet.getRange(2, 1, lastRowTarget - 1, 1).getValues();
+    const readCols = Math.min(30, Math.max(26, targetSheet.getLastColumn()));
     for (let i = 0; i < valuesTarget.length; i++) {
       if (String(valuesTarget[i][0]).trim() === String(targetId).trim()) {
         foundRowTarget = i + 2;
-        existingRowData = targetSheet.getRange(foundRowTarget, 1, 1, 26).getValues()[0];
+        existingRowData = targetSheet.getRange(foundRowTarget, 1, 1, readCols).getValues()[0];
         break;
       }
     }
@@ -984,12 +1065,20 @@ function syncRecord(data) {
   let fotoKk = saveBase64ToDrive(data.fotoKkKtp || data.foto_ktp_url || "", "KK_KTP", targetId);
   let fotoHunian = saveBase64ToDrive(data.fotoDepanRumah || data.foto_hunian_url || "", "RUMAH", targetId);
   let fotoBukti = saveBase64ToDrive(data.dokumentasiBukti || data.fotoOps || "", "KONTROL", targetId);
+  let fotoRuangTamu = saveBase64ToDrive(data.fotoRuangTamu || data.foto_ruang_tamu || data.foto_ruang_tamu_url || "", "RUANG_TAMU", targetId);
+  let fotoKamarMandi = saveBase64ToDrive(data.fotoKamarMandi || data.foto_kamar_mandi || data.foto_kamar_mandi_url || "", "KAMAR_MANDI", targetId);
+  let fotoRekeningListrik = saveBase64ToDrive(data.fotoRekeningListrik || data.foto_rekening_listrik || data.foto_rekening_listrik_url || "", "REKENING_LISTRIK", targetId);
+  let statusKeberadaan = String(data.statusKeberadaan || data.status_keberadaan || (data.verificationForm && data.verificationForm.statusKeberadaan) || "").trim();
   
-  // Pertahankan foto yang sudah tersimpan di Sheet apabila kiriman baru tidak menyertakan foto
+  // Pertahankan foto & status keberadaan yang sudah tersimpan di Sheet apabila kiriman baru tidak menyertakannya
   if (existingRowData) {
     if (!fotoKk && existingRowData[23]) fotoKk = String(existingRowData[23]);
     if (!fotoHunian && existingRowData[24]) fotoHunian = String(existingRowData[24]);
     if (!fotoBukti && existingRowData[25]) fotoBukti = String(existingRowData[25]);
+    if (!fotoRuangTamu && existingRowData[26]) fotoRuangTamu = String(existingRowData[26]);
+    if (!fotoKamarMandi && existingRowData[27]) fotoKamarMandi = String(existingRowData[27]);
+    if (!fotoRekeningListrik && existingRowData[28]) fotoRekeningListrik = String(existingRowData[28]);
+    if (!statusKeberadaan && existingRowData[29]) statusKeberadaan = String(existingRowData[29]);
   }
   const catatan = data.catatanPemeriksa || data.catatan_pendata || "-";
   
@@ -1019,7 +1108,11 @@ function syncRecord(data) {
     data.namaPendata || data.namaFasilitator || "",
     fotoKk,
     fotoHunian,
-    fotoBukti
+    fotoBukti,
+    fotoRuangTamu,
+    fotoKamarMandi,
+    fotoRekeningListrik,
+    statusKeberadaan
   ];
   
   if (foundRowTarget !== -1) {
@@ -1042,7 +1135,18 @@ function syncRecord(data) {
   
   const rowToStyle = (foundRowTarget !== -1) ? foundRowTarget : targetSheet.getLastRow();
   styleSingleRow(targetSheet, rowToStyle, rowData.length);
-  return { status: "success", message: "Laporan berhasil disinkronisasi!" };
+  return {
+    status: "success",
+    message: "Laporan beserta 6 foto dokumentasi berhasil disinkronisasi!",
+    photos: {
+      fotoKkKtp: fotoKk,
+      fotoDepanRumah: fotoHunian,
+      dokumentasiBukti: fotoBukti,
+      fotoRuangTamu: fotoRuangTamu,
+      fotoKamarMandi: fotoKamarMandi,
+      fotoRekeningListrik: fotoRekeningListrik
+    }
+  };
 }
 `;
 
@@ -1151,12 +1255,12 @@ function syncRecord(data) {
         </div>
       ) : (
         <div className="flex flex-col gap-4 animate-fadeIn">
-          <div className="bg-teal-50 border border-teal-200 p-4 rounded-xl flex gap-3 text-xs leading-relaxed text-teal-950">
+            <div className="bg-teal-50 border border-teal-200 p-4 rounded-xl flex gap-3 text-xs leading-relaxed text-teal-950">
             <FileSpreadsheet className="w-5 h-5 text-teal-700 shrink-0 mt-0.5" />
             <div>
-              <p className="font-semibold text-teal-950">Inisialisasi Tabel &amp; Sinkronisasi Google Sheets Otomatis</p>
+              <p className="font-semibold text-teal-950">Inisialisasi Tabel, 6 Foto &amp; Status Keberadaan Keluarga</p>
               <p className="mt-1 text-teal-900">
-                Gunakan skrip Google Apps Script di bawah ini untuk memformat lembar kerja Google Sheets Anda dan mengaktifkan endpoint sinkronisasi STEMPEL KITO.
+                Skrip Google Apps Script di bawah ini sudah mendukung pengiriman dan pemuatan seluruh <strong>6 foto dokumentasi</strong> (<em>KK/KTP, Depan Rumah, Kontrol Kunjungan, Ruang Tamu, Kamar Mandi, dan Rekening Listrik</em> — kolom 24–29) serta <strong>Status Keberadaan Keluarga</strong> (<em>DITEMUKAN, PINDAH, TIDAK DITEMUKAN, MENOLAK DIDATA</em> — kolom 30). Data lama tetap aman tanpa perlu dihapus.
               </p>
             </div>
           </div>
@@ -1188,15 +1292,14 @@ function syncRecord(data) {
 
           <div className="border border-slate-200 p-4 rounded-xl bg-slate-50 flex flex-col gap-2.5">
             <h4 className="text-xs font-bold text-slate-900">
-              Langkah Penerapan di Google Sheets
+              Langkah Penerapan / Pembaruan di Google Sheets
             </h4>
             <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1.5 pl-1 leading-relaxed">
-              <li>Buka lembar kerja baru di <a href="https://sheets.google.com" target="_blank" rel="noopener noreferrer" className="text-teal-700 font-semibold hover:underline inline-flex items-center gap-0.5">Google Sheets <ExternalLink className="w-3 h-3" /></a>.</li>
+              <li>Buka Google Sheets Anda melalui <a href="https://sheets.google.com" target="_blank" rel="noopener noreferrer" className="text-teal-700 font-semibold hover:underline inline-flex items-center gap-0.5">Google Sheets <ExternalLink className="w-3 h-3" /></a>.</li>
               <li>Klik menu <strong>Ekstensi</strong> pada toolbar atas, lalu pilih <strong>Apps Script</strong>.</li>
-              <li>Hapus kode bawaan dan tempelkan skrip yang sudah disalin di atas.</li>
-              <li>Klik <strong>Simpan</strong>, lalu klik <strong>Terapkan (Deploy)</strong> &gt; <strong>Penerapan Baru</strong> dengan akses <strong>Siapa saja (Anyone)</strong>.</li>
-              <li>Muat ulang Google Sheets Anda; menu <strong>Menu STEMPEL KITO</strong> akan muncul di sebelah menu Bantuan.</li>
-              <li>Pilih <strong>Menu STEMPEL KITO &gt; Inisialisasi &amp; Format Ulang Tabel</strong> untuk membuat baris header otomatis.</li>
+              <li>Hapus kode lama, tempelkan seluruh skrip terbaru di atas, lalu klik <strong>Simpan</strong>.</li>
+              <li><strong>Jika sudah pernah deploy sebelumnya:</strong> klik <strong>Terapkan (Deploy)</strong> &gt; <strong>Kelola penerapan (Manage deployments)</strong> &gt; ikon pensil (Edit) &gt; pilih <strong>Versi baru (New version)</strong> &gt; <strong>Terapkan</strong> agar tautan URL aktif langsung memakai versi 6 foto. <em>(Untuk pemasangan pertama: pilih Penerapan Baru dengan akses Siapa saja / Anyone.)</em></li>
+              <li>Muat ulang Google Sheets Anda; header kolom 27–30 (<em>Ruang Tamu, Kamar Mandi, Rekening Listrik, Status Keberadaan Keluarga</em>) akan dibuat otomatis saat sinkronisasi berjalan atau saat Anda memilih <strong>Menu STEMPEL KITO &gt; Inisialisasi &amp; Format Ulang Tabel</strong> (pilih <strong>NO</strong> agar data lama tidak terhapus).</li>
             </ol>
           </div>
         </div>

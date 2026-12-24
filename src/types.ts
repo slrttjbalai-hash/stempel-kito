@@ -56,6 +56,123 @@ export interface SLRTRecord {
     note?: string;
     updatedBy?: string;
   }[];
+
+  // DTSEN Physical Verification Form (multi-step wizard)
+  statusKeberadaan?: StatusKeberadaanKeluarga | '';
+  status_keberadaan?: string;
+  verificationForm?: DTSENVerificationData;
+  fotoRuangTamu?: string;
+  fotoKamarMandi?: string;
+  fotoRekeningListrik?: string;
+}
+
+export type StatusKeberadaanKeluarga =
+  | 'DITEMUKAN'
+  | 'PINDAH'
+  | 'TIDAK DITEMUKAN'
+  | 'MENOLAK DIDATA';
+
+export interface StatusKeberadaanMeta {
+  value: StatusKeberadaanKeluarga;
+  label: string;
+  description: string;
+  badgeClass: string;
+  dotClass: string;
+  cardActiveClass: string;
+  iconBgClass: string;
+  notePlaceholder: string;
+  templates: string[];
+}
+
+export const STATUS_KEBERADAAN_OPTIONS: StatusKeberadaanMeta[] = [
+  {
+    value: 'DITEMUKAN',
+    label: 'DITEMUKAN',
+    description: 'Keluarga masih berada di alamat sesuai data yang diverifikasi.',
+    badgeClass: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    dotClass: 'bg-emerald-600',
+    cardActiveClass: 'border-emerald-600 bg-emerald-50/70 ring-2 ring-emerald-500/20',
+    iconBgClass: 'bg-emerald-100 text-emerald-700',
+    notePlaceholder: 'Tuliskan ringkasan kondisi fisik rumah, kelayakan keluarga, serta temuan penting di lapangan...',
+    templates: [
+      'Kondisi rumah sesuai instrumen kualifikasi kemiskinan (lantai kayu, dinding papan lapuk).',
+      'Klien lansia/rentan dan layak mendapat rujukan bantuan sosial.',
+      'Validasi lokasi sesuai kunjungan langsung di rumah klien.'
+    ]
+  },
+  {
+    value: 'PINDAH',
+    label: 'PINDAH',
+    description: 'Keluarga sudah pindah dari alamat tersebut.',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-200',
+    dotClass: 'bg-amber-500',
+    cardActiveClass: 'border-amber-500 bg-amber-50/70 ring-2 ring-amber-500/20',
+    iconBgClass: 'bg-amber-100 text-amber-700',
+    notePlaceholder: 'Tuliskan informasi kepindahan keluarga (alamat baru bila diketahui, keterangan tetangga/RT, perkiraan waktu pindah)...',
+    templates: [
+      'Berdasarkan keterangan tetangga/RT, keluarga sudah pindah domisili dari alamat tersebut.',
+      'Rumah sudah ditempati oleh penghuni baru; keluarga yang bersangkutan sudah pindah.',
+      'Keluarga pindah ke luar kelurahan/kecamatan dan belum diketahui alamat barunya.'
+    ]
+  },
+  {
+    value: 'TIDAK DITEMUKAN',
+    label: 'TIDAK DITEMUKAN',
+    description: 'Keluarga tidak berhasil ditemukan pada saat kunjungan lapangan.',
+    badgeClass: 'bg-slate-100 text-slate-800 border-slate-300',
+    dotClass: 'bg-slate-500',
+    cardActiveClass: 'border-slate-600 bg-slate-100/80 ring-2 ring-slate-500/20',
+    iconBgClass: 'bg-slate-200 text-slate-700',
+    notePlaceholder: 'Tuliskan kondisi dan hasil pencarian keluarga di alamat tersebut (rumah kosong/terkunci, keterangan warga/RT)...',
+    templates: [
+      'Alamat tidak ditemukan setelah dilakukan penelusuran bersama aparat lingkungan setempat.',
+      'Rumah dalam keadaan kosong/terkunci saat kunjungan dan warga sekitar tidak mengetahui keberadaan keluarga.',
+      'Nama yang tertera tidak dikenal oleh tetangga maupun kepala lingkungan di alamat tersebut.'
+    ]
+  },
+  {
+    value: 'MENOLAK DIDATA',
+    label: 'MENOLAK DIDATA',
+    description: 'Keluarga ditemukan tetapi menolak memberikan informasi atau dilakukan pendataan.',
+    badgeClass: 'bg-rose-50 text-rose-800 border-rose-200',
+    dotClass: 'bg-rose-600',
+    cardActiveClass: 'border-rose-600 bg-rose-50/70 ring-2 ring-rose-500/20',
+    iconBgClass: 'bg-rose-100 text-rose-700',
+    notePlaceholder: 'Tuliskan alasan atau kronologi penolakan keluarga untuk dilakukan pendataan...',
+    templates: [
+      'Keluarga ditemui di alamat namun menolak memberikan keterangan dan dokumentasi pendataan.',
+      'Keluarga menyatakan tidak bersedia didata untuk program bantuan sosial saat kunjungan berlangsung.',
+      'Petugas sudah menjelaskan tujuan verifikasi namun pihak keluarga tetap menolak didata.'
+    ]
+  }
+];
+
+export function getStatusKeberadaanMeta(status?: string | null): StatusKeberadaanMeta | null {
+  if (!status) return null;
+  const normalized = String(status).trim().toUpperCase();
+  return STATUS_KEBERADAAN_OPTIONS.find(opt => opt.value === normalized) || null;
+}
+
+export interface DTSENFamilyMember {
+  id: string;
+  namaAnggota: string;
+  answers: Record<string, string>; // keyed by 'q51'..'q62'
+}
+
+export interface DTSENVerificationData {
+  visitId: string;
+  formTitle: 'DTSEN DINAS SOSIAL';
+  statusKeberadaan?: StatusKeberadaanKeluarga;
+  verifierName: string;
+  verifierRole?: string;
+  verifiedAt: string;
+  updatedAt: string;
+  statusPengisian: 'Draf' | 'Selesai';
+  answers: Record<string, string>; // keyed by question id ('q1'..'q63', 'q20_other')
+  familyMembers?: DTSENFamilyMember[];
+  fotoRuangTamu?: string;
+  fotoKamarMandi?: string;
+  fotoRekeningListrik?: string;
 }
 
 export const TANJUNGBALAI_LOCATIONS: { [kecamatan: string]: string[] } = {
